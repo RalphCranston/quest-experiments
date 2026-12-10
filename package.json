@@ -1,0 +1,26 @@
+{
+  "name": "quest-experiments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "experiment-1",
+    "experiment-2",
+    "experiment-3",
+    "experiment-4"
+  ],
+  "scripts": {
+    "dev:1": "npm --workspace=experiment-1 run dev",
+    "dev:2": "npm --workspace=experiment-2 run dev",
+    "dev:3": "npm --workspace=experiment-3 run dev",
+    "dev:4": "npm --workspace=experiment-4 run dev",
+    "build:pages": "node scripts/build-pages.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

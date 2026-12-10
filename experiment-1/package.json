@@ -1,0 +1,12 @@
+{
+  "name": "experiment-1",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "build:pages": "vite build --outDir docs && touch docs/.nojekyll",
+    "preview": "vite preview --host"
+  }
+}

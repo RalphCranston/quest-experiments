@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quest Experiments</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        min-height: 100vh;
+        background: #0d1117;
+        color: #f0f6fc;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 20px;
+      }
+      h1 { font-size: 28px; margin-bottom: 8px; }
+      p { color: #8b949e; margin-bottom: 28px; text-align: center; }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 16px;
+        width: 100%;
+        max-width: 560px;
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 22px;
+        border-radius: 14px;
+        background: #161b22;
+        border: 1px solid #30363d;
+        color: inherit;
+        text-decoration: none;
+        transition: border-color 0.15s, transform 0.15s;
+      }
+      .card:hover { border-color: #58a6ff; transform: translateY(-2px); }
+      .card h2 { font-size: 18px; }
+      .card span { font-size: 13px; color: #58a6ff; }
+    </style>
+  </head>
+  <body>
+    <h1>Quest Experiments</h1>
+    <p>Pick an experiment to launch in VR or AR passthrough.</p>
+    <div class="grid">
+      <a class="card" href="./experiment-1/">
+        <h2>experiment-1</h2>
+        <span>Open WebXR Experiment &rarr;</span>
+      </a>
+      <a class="card" href="./experiment-2/">
+        <h2>experiment-2</h2>
+        <span>Open WebXR Experiment &rarr;</span>
+      </a>
+      <a class="card" href="./experiment-3/">
+        <h2>experiment-3</h2>
+        <span>Open WebXR Experiment &rarr;</span>
+      </a>
+      <a class="card" href="./experiment-4/">
+        <h2>experiment-4</h2>
+        <span>Open WebXR Experiment &rarr;</span>
+      </a>
+    </div>
+  </body>
+</html>
