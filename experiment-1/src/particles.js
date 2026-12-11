@@ -149,7 +149,6 @@ export class ParticleManager {
 
       if (progress >= 1.0) {
         this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
         p.mesh.material.dispose();
         this.particles.splice(i, 1);
         continue;
@@ -182,7 +181,6 @@ export class ParticleManager {
 
       if (progress >= 1.0) {
         this.scene.remove(r.mesh);
-        r.mesh.geometry.dispose();
         r.mesh.material.dispose();
         this.rings.splice(i, 1);
         continue;

@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { sound } from './audio.js';
 
-// Stylized Carnival Cork Gallery Air Rifle
+// Stylized Carnival Cork Gallery Pistol
 // Supports both WebXR controller tracking and Desktop mouse aiming/shooting.
 
-export class CorkRifle {
+export class CorkPistol {
   constructor(scene, camera) {
     this.scene = scene;
     this.camera = camera;
 
-    // Root Group (can be parented to controller or camera)
+    // Root Group (parented to XR controller or desktop camera)
     this.group = new THREE.Group();
     this.scene.add(this.group);
 
@@ -19,7 +19,7 @@ export class CorkRifle {
 
     // Recoil state
     this.recoilTime = 0;
-    this.recoilDuration = 0.16;
+    this.recoilDuration = 0.13;
     this.isRecoiling = false;
 
     // Tracers pool
@@ -28,22 +28,19 @@ export class CorkRifle {
     // Raycaster
     this.raycaster = new THREE.Raycaster();
 
-    this._buildRifleModel();
+    this._buildPistolModel();
     this._buildLaserSight();
 
-    // Mode: 'desktop' | 'xr'
     this.mode = 'desktop';
-
-    // Desktop aiming target point in 3D
+    this.controller = null;
     this.desktopAimPoint = new THREE.Vector3(0, 1.4, -6.0);
   }
 
-  _buildRifleModel() {
-    // Materials
+  _buildPistolModel() {
     const walnutMat = new THREE.MeshStandardMaterial({
-      color: 0x3e2415,
+      color: 0x4a2816,
       roughness: 0.45,
-      metalness: 0.1,
+      metalness: 0.08,
     });
 
     const brassMat = new THREE.MeshStandardMaterial({
@@ -53,9 +50,9 @@ export class CorkRifle {
     });
 
     const gunmetalMat = new THREE.MeshStandardMaterial({
-      color: 0x262626,
+      color: 0x27272a,
       roughness: 0.35,
-      metalness: 0.7,
+      metalness: 0.75,
     });
 
     const corkMat = new THREE.MeshStandardMaterial({
@@ -63,81 +60,110 @@ export class CorkRifle {
       roughness: 0.85,
     });
 
-    // 1. Carved Wooden Stock
-    const stockGeom = new THREE.BoxGeometry(0.045, 0.11, 0.26);
-    const stockMesh = new THREE.Mesh(stockGeom, walnutMat);
-    stockMesh.position.set(0, -0.04, 0.18);
-    stockMesh.rotation.x = 0.12;
-    this.modelGroup.add(stockMesh);
+    const sightGlowMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
 
-    // Contoured Grip
-    const gripGeom = new THREE.CylinderGeometry(0.022, 0.026, 0.12, 10);
-    const gripMesh = new THREE.Mesh(gripGeom, walnutMat);
-    gripMesh.position.set(0, -0.09, 0.08);
-    gripMesh.rotation.x = -0.35;
-    this.modelGroup.add(gripMesh);
+    // 1. Contoured Walnut Pistol Grip (angled ergonomically ~20 deg backward)
+    const gripGroup = new THREE.Group();
+    gripGroup.position.set(0, -0.055, 0.035);
+    gripGroup.rotation.x = -0.35;
+    this.modelGroup.add(gripGroup);
 
-    // Brass Buttplate
-    const buttGeom = new THREE.BoxGeometry(0.048, 0.12, 0.015);
-    const buttMesh = new THREE.Mesh(buttGeom, brassMat);
-    buttMesh.position.set(0, -0.045, 0.31);
-    buttMesh.rotation.x = 0.12;
-    this.modelGroup.add(buttMesh);
+    const gripCore = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.115, 0.048), walnutMat);
+    gripGroup.add(gripCore);
 
-    // 2. Brass Receiver / Action
-    const receiverGeom = new THREE.BoxGeometry(0.048, 0.065, 0.18);
-    const receiverMesh = new THREE.Mesh(receiverGeom, brassMat);
-    receiverMesh.position.set(0, 0.01, 0.01);
-    this.modelGroup.add(receiverMesh);
+    // Rounded walnut grip side swells
+    const swellGeom = new THREE.CapsuleGeometry(0.018, 0.085, 6, 10);
+    [-1, 1].forEach((side) => {
+      const swell = new THREE.Mesh(swellGeom, walnutMat);
+      swell.position.set(side * 0.008, 0, 0);
+      gripGroup.add(swell);
+    });
 
-    // Trigger Guard & Brass Trigger
-    const guardGeom = new THREE.TorusGeometry(0.028, 0.005, 8, 16, Math.PI);
-    const guardMesh = new THREE.Mesh(guardGeom, brassMat);
-    guardMesh.rotation.z = Math.PI;
-    guardMesh.position.set(0, -0.025, 0.04);
-    this.modelGroup.add(guardMesh);
+    // Brass grip pommel cap
+    const pommel = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.014, 0.054), brassMat);
+    pommel.position.set(0, -0.06, 0);
+    gripGroup.add(pommel);
 
-    // 3. Octagonal Brass / Gunmetal Barrel
-    const barrelLength = 0.58;
-    const barrelGeom = new THREE.CylinderGeometry(0.016, 0.018, barrelLength, 8);
-    barrelGeom.rotateX(-Math.PI / 2); // point along -Z
-    const barrelMesh = new THREE.Mesh(barrelGeom, brassMat);
-    barrelMesh.position.set(0, 0.022, -barrelLength * 0.5 - 0.08);
-    this.modelGroup.add(barrelMesh);
+    // 2. Compact Brass Frame / Receiver
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.044, 0.12), brassMat);
+    frame.position.set(0, 0.01, -0.015);
+    this.modelGroup.add(frame);
 
-    // Gunmetal Under-barrel Cocking Tube
-    const tubeGeom = new THREE.CylinderGeometry(0.012, 0.012, barrelLength * 0.7, 8);
-    tubeGeom.rotateX(-Math.PI / 2);
-    const tubeMesh = new THREE.Mesh(tubeGeom, gunmetalMat);
-    tubeMesh.position.set(0, -0.01, -barrelLength * 0.35 - 0.08);
-    this.modelGroup.add(tubeMesh);
+    // Trigger Guard & Curved Brass Trigger
+    const guard = new THREE.Mesh(
+      new THREE.TorusGeometry(0.021, 0.004, 8, 16, Math.PI * 1.15),
+      brassMat
+    );
+    guard.rotation.y = Math.PI / 2;
+    guard.rotation.z = Math.PI * 0.95;
+    guard.position.set(0, -0.022, -0.005);
+    this.modelGroup.add(guard);
 
-    // Front Sight Post & Brass Bead
-    const sightGeom = new THREE.BoxGeometry(0.006, 0.02, 0.01);
-    const sightMesh = new THREE.Mesh(sightGeom, gunmetalMat);
-    sightMesh.position.set(0, 0.042, -barrelLength - 0.06);
-    this.modelGroup.add(sightMesh);
+    const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.022, 0.008), gunmetalMat);
+    trigger.position.set(0, -0.02, -0.002);
+    trigger.rotation.x = 0.25;
+    this.modelGroup.add(trigger);
 
-    const beadMesh = new THREE.Mesh(new THREE.SphereGeometry(0.004, 8, 8), brassMat);
-    beadMesh.position.set(0, 0.052, -barrelLength - 0.06);
-    this.modelGroup.add(beadMesh);
+    // Animated Brass Hammer at rear of frame
+    this.hammerPivot = new THREE.Group();
+    this.hammerPivot.position.set(0, 0.026, 0.04);
+    this.modelGroup.add(this.hammerPivot);
+
+    const hammerArm = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.022, 0.014), brassMat);
+    hammerArm.position.set(0, 0.01, 0.006);
+    hammerArm.rotation.x = -0.35;
+    this.hammerPivot.add(hammerArm);
+
+    // 3. Short Octagonal Brass Barrel (~20 cm)
+    const barrelLength = 0.20;
+    const barrelGeom = new THREE.CylinderGeometry(0.015, 0.017, barrelLength, 8);
+    barrelGeom.rotateX(-Math.PI / 2);
+    const barrel = new THREE.Mesh(barrelGeom, brassMat);
+    barrel.position.set(0, 0.024, -barrelLength * 0.5 - 0.065);
+    this.modelGroup.add(barrel);
+
+    // Gunmetal Under-barrel Spring Plunger Tube
+    const plungerGeom = new THREE.CylinderGeometry(0.01, 0.01, barrelLength * 0.78, 8);
+    plungerGeom.rotateX(-Math.PI / 2);
+    const plunger = new THREE.Mesh(plungerGeom, gunmetalMat);
+    plunger.position.set(0, 0.002, -barrelLength * 0.42 - 0.065);
+    this.modelGroup.add(plunger);
 
     // Muzzle Crown Ring
-    const crownGeom = new THREE.CylinderGeometry(0.02, 0.02, 0.025, 12);
+    const crownGeom = new THREE.CylinderGeometry(0.019, 0.019, 0.018, 12);
     crownGeom.rotateX(-Math.PI / 2);
-    const crownMesh = new THREE.Mesh(crownGeom, brassMat);
-    crownMesh.position.set(0, 0.022, -barrelLength - 0.08);
-    this.modelGroup.add(crownMesh);
+    const crown = new THREE.Mesh(crownGeom, brassMat);
+    crown.position.set(0, 0.024, -barrelLength - 0.065);
+    this.modelGroup.add(crown);
 
-    // Cork Stopper tip at muzzle
-    const corkGeom = new THREE.CylinderGeometry(0.012, 0.015, 0.035, 10);
+    // Cork Stopper Tip
+    const corkGeom = new THREE.CylinderGeometry(0.011, 0.014, 0.028, 10);
     corkGeom.rotateX(-Math.PI / 2);
     this.corkMesh = new THREE.Mesh(corkGeom, corkMat);
-    this.corkMesh.position.set(0, 0.022, -barrelLength - 0.095);
+    this.corkMesh.position.set(0, 0.024, -barrelLength - 0.078);
     this.modelGroup.add(this.corkMesh);
 
-    // Muzzle tip point in local space (where tracers and rays fire from)
-    this.muzzleOffset = new THREE.Vector3(0, 0.022, -barrelLength - 0.1);
+    // High-visibility 3-dot Iron Sights (rear notch + bright green front bead)
+    [-0.01, 0.01].forEach((rx) => {
+      const rearPost = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.012, 0.008), gunmetalMat);
+      rearPost.position.set(rx, 0.038, 0.03);
+      this.modelGroup.add(rearPost);
+
+      const rearDot = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 6, 6), sightGlowMat);
+      rearDot.position.set(rx, 0.04, 0.034);
+      this.modelGroup.add(rearDot);
+    });
+
+    const frontBlade = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.014, 0.01), gunmetalMat);
+    frontBlade.position.set(0, 0.041, -barrelLength - 0.055);
+    this.modelGroup.add(frontBlade);
+
+    const frontBead = new THREE.Mesh(new THREE.SphereGeometry(0.0035, 8, 8), sightGlowMat);
+    frontBead.position.set(0, 0.047, -barrelLength - 0.055);
+    this.modelGroup.add(frontBead);
+
+    // Muzzle tip origin in local space
+    this.muzzleOffset = new THREE.Vector3(0, 0.024, -barrelLength - 0.088);
 
     // Brief muzzle flash spark sprite
     const flashCanvas = document.createElement('canvas');
@@ -156,33 +182,34 @@ export class CorkRifle {
     this.muzzleFlash = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: flashTex, transparent: true, opacity: 0, depthWrite: false })
     );
-    this.muzzleFlash.scale.set(0.24, 0.24, 1.0);
+    this.muzzleFlash.scale.set(0.2, 0.2, 1.0);
     this.muzzleFlash.position.copy(this.muzzleOffset);
     this.modelGroup.add(this.muzzleFlash);
   }
 
   _buildLaserSight() {
-    // Subtle Laser Sight Beam: thin cylinder extending forward
-    const beamGeom = new THREE.CylinderGeometry(0.0012, 0.0012, 14.0, 6);
+    // Unit-length beam along -Z so we can scale Z dynamically to the hit distance
+    const beamGeom = new THREE.CylinderGeometry(0.0012, 0.0012, 1.0, 6);
     beamGeom.rotateX(-Math.PI / 2);
-    beamGeom.translate(0, 0, -7.0);
+    beamGeom.translate(0, 0, -0.5);
 
     const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444, // subtle ruby laser
+      color: 0xef4444,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.4,
       depthWrite: false,
     });
     this.laserBeam = new THREE.Mesh(beamGeom, beamMat);
     this.laserBeam.position.copy(this.muzzleOffset);
+    this.laserBeam.scale.set(1, 1, 10.0);
     this.modelGroup.add(this.laserBeam);
 
-    // Laser Dot projected forward
-    const dotGeom = new THREE.SphereGeometry(0.014, 8, 8);
+    // Laser dot projected onto surface/target
+    const dotGeom = new THREE.SphereGeometry(0.015, 8, 8);
     const dotMat = new THREE.MeshBasicMaterial({
-      color: 0xff2222,
+      color: 0xff3333,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
     });
     this.laserDot = new THREE.Mesh(dotGeom, dotMat);
     this.scene.add(this.laserDot);
@@ -193,12 +220,11 @@ export class CorkRifle {
     this.mode = 'xr';
     this.controller = controller;
 
-    // Reparent group to controller
     controller.add(this.group);
 
-    // Natural ergonomic wrist offset: pointing slightly forward & down (-12 deg)
-    this.group.position.set(0, -0.04, -0.06);
-    this.group.rotation.set(-0.21, 0, 0);
+    // Natural one-handed pistol grip alignment in Quest 3 hand
+    this.group.position.set(0, -0.01, -0.02);
+    this.group.rotation.set(-0.35, 0, 0);
   }
 
   // --- Attach to Desktop First-Person View ---
@@ -206,12 +232,11 @@ export class CorkRifle {
     this.mode = 'desktop';
     this.controller = null;
 
-    // Reparent to camera so it moves with view
     this.camera.add(this.group);
 
-    // Carnival first-person stance: bottom-right
-    this.group.position.set(0.22, -0.22, -0.45);
-    this.group.rotation.set(0.05, -0.04, 0);
+    // Compact bottom-right pistol stance
+    this.group.position.set(0.18, -0.17, -0.38);
+    this.group.rotation.set(0.04, -0.04, 0);
   }
 
   // --- Update Desktop Aiming (mouse projection) ---
@@ -222,11 +247,9 @@ export class CorkRifle {
       this.camera.updateMatrixWorld(true);
       this.group.updateMatrixWorld(true);
 
-      // Aim the rifle directly towards the world point
       const localAim = this.desktopAimPoint.clone();
       this.camera.worldToLocal(localAim);
 
-      // Pitch and yaw towards crosshair
       const dx = localAim.x - this.group.position.x;
       const dy = localAim.y - this.group.position.y;
       const dz = localAim.z - this.group.position.z;
@@ -234,8 +257,8 @@ export class CorkRifle {
       const targetYaw = -Math.atan2(dx, -dz);
       const targetPitch = Math.atan2(dy, -dz);
 
-      this.group.rotation.y = THREE.MathUtils.lerp(this.group.rotation.y, targetYaw, 0.28);
-      this.group.rotation.x = THREE.MathUtils.lerp(this.group.rotation.x, targetPitch, 0.28);
+      this.group.rotation.y = THREE.MathUtils.lerp(this.group.rotation.y, targetYaw, 0.32);
+      this.group.rotation.x = THREE.MathUtils.lerp(this.group.rotation.x, targetPitch, 0.32);
     }
   }
 
@@ -246,41 +269,38 @@ export class CorkRifle {
     this.modelGroup.localToWorld(muzzleWorld.copy(this.muzzleOffset));
 
     const forwardLocal = new THREE.Vector3(0, 0, -1);
-    const forwardWorld = forwardLocal.applyQuaternion(this.modelGroup.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    const forwardWorld = forwardLocal
+      .applyQuaternion(this.modelGroup.getWorldQuaternion(new THREE.Quaternion()))
+      .normalize();
 
     return { origin: muzzleWorld, direction: forwardWorld };
   }
 
   // --- Shoot Cork! ---
-  fire(deerHerd = [], startTargetHitbox = null) {
-    // Sound: punchy cork pop!
+  fire(animals = [], startTargetHitbox = null) {
     sound.playCorkPop();
 
-    // Trigger recoil animation
+    // Trigger snappy pistol recoil
     this.isRecoiling = true;
     this.recoilTime = 0;
     this.muzzleFlash.material.opacity = 1.0;
 
-    // World raycast
     const { origin, direction } = this.getMuzzleRay();
     this.raycaster.set(origin, direction);
     this.raycaster.near = 0.1;
     this.raycaster.far = 25.0;
 
-    // Gather candidate meshes for raycasting
     const candidateMeshes = [];
     const meshToData = new Map();
 
-    // 1. Shootable Start Target (if active)
     if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
       candidateMeshes.push(startTargetHitbox.mesh);
       meshToData.set(startTargetHitbox.mesh, startTargetHitbox);
     }
 
-    // 2. Active Deer Hitboxes
-    deerHerd.forEach((deer) => {
-      if (!deer.isAlive) return;
-      deer.hitboxes.forEach((hb) => {
+    animals.forEach((animal) => {
+      if (!animal.isAlive) return;
+      animal.hitboxes.forEach((hb) => {
         candidateMeshes.push(hb.mesh);
         meshToData.set(hb.mesh, hb);
       });
@@ -289,7 +309,7 @@ export class CorkRifle {
     const intersects = this.raycaster.intersectObjects(candidateMeshes, false);
 
     let hitResult = null;
-    let hitPoint = origin.clone().addScaledVector(direction, 18.0);
+    let hitPoint = origin.clone().addScaledVector(direction, 16.0);
 
     if (intersects.length > 0) {
       const firstHit = intersects[0];
@@ -303,11 +323,11 @@ export class CorkRifle {
             point: hitPoint,
             target: data.target,
           };
-        } else if (data.deer && data.deer.isAlive) {
-          const popData = data.deer.pop();
+        } else if (data.animal && data.animal.isAlive) {
+          const popData = data.animal.pop();
           if (popData) {
             hitResult = {
-              type: 'deer',
+              type: 'animal',
               point: hitPoint,
               part: data.part,
               ...popData,
@@ -317,13 +337,12 @@ export class CorkRifle {
       }
     }
 
-    // Spawn Cork Tracer & Cork Smoke Puff
     this._spawnTracer(origin, hitPoint);
 
-    // Notify all living deer that a gunshot went off!
-    deerHerd.forEach((d) => {
-      if (d.isAlive) {
-        d.onShotFired(origin, hitResult && hitResult.type === 'deer');
+    // Notify nearby living animals of the gunshot
+    animals.forEach((a) => {
+      if (a.isAlive) {
+        a.onShotFired(origin, Boolean(hitResult && hitResult.type === 'animal'));
       }
     });
 
@@ -332,7 +351,7 @@ export class CorkRifle {
 
   _spawnTracer(start, end) {
     const corkMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-    const tracerGeom = new THREE.CapsuleGeometry(0.015, 0.08, 6, 8);
+    const tracerGeom = new THREE.CapsuleGeometry(0.014, 0.07, 6, 8);
     tracerGeom.rotateX(Math.PI / 2);
 
     const mesh = new THREE.Mesh(tracerGeom, corkMat);
@@ -341,20 +360,20 @@ export class CorkRifle {
     this.scene.add(mesh);
 
     const dist = start.distanceTo(end);
-    const speed = 75.0; // m/s
-    const travelTime = Math.min(dist / speed, 0.12);
+    const speed = 78.0;
+    const travelTime = Math.min(dist / speed, 0.11);
 
     this.tracers.push({
       mesh,
       start: start.clone(),
       end: end.clone(),
       time: 0,
-      totalTime: travelTime,
+      totalTime: Math.max(travelTime, 0.02),
     });
   }
 
-  update(dt, deerHerd = [], startTargetHitbox = null) {
-    // 1. Recoil Animation
+  update(dt, animals = [], startTargetHitbox = null) {
+    // 1. Pistol Recoil + Hammer Animation
     if (this.isRecoiling) {
       this.recoilTime += dt;
       const p = this.recoilTime / this.recoilDuration;
@@ -363,17 +382,18 @@ export class CorkRifle {
         this.isRecoiling = false;
         this.modelGroup.position.set(0, 0, 0);
         this.modelGroup.rotation.set(0, 0, 0);
+        this.hammerPivot.rotation.x = 0;
         this.muzzleFlash.material.opacity = 0;
       } else {
-        // Kick back and tilt up, then recover smoothly
         const kick = Math.sin(p * Math.PI);
-        this.modelGroup.position.z = kick * 0.045; // kick back 4.5cm
-        this.modelGroup.rotation.x = kick * 0.12;  // muzzle climb 7 deg
+        this.modelGroup.position.z = kick * 0.025;
+        this.modelGroup.rotation.x = kick * 0.22; // snappy muzzle flip
+        this.hammerPivot.rotation.x = kick * 0.7;
         this.muzzleFlash.material.opacity = (1.0 - p) * 0.9;
       }
     }
 
-    // 2. Update Tracers
+    // 2. Update Cork Tracers
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.time += dt;
@@ -389,31 +409,30 @@ export class CorkRifle {
       }
     }
 
-    // 3. Update Laser Dot Position
+    // 3. Update Laser Dot & Trim Beam Length cleanly at target
     const { origin, direction } = this.getMuzzleRay();
     this.raycaster.set(origin, direction);
-    this.raycaster.near = 0.2;
-    this.raycaster.far = 18.0;
+    this.raycaster.near = 0.15;
+    this.raycaster.far = 16.0;
 
-    // Test for surface intersection
     const candidateMeshes = [];
     if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
       candidateMeshes.push(startTargetHitbox.mesh);
     }
-    deerHerd.forEach((d) => {
-      if (d.isAlive) {
-        d.hitboxes.forEach((hb) => candidateMeshes.push(hb.mesh));
+    animals.forEach((a) => {
+      if (a.isAlive) {
+        a.hitboxes.forEach((hb) => candidateMeshes.push(hb.mesh));
       }
     });
 
     const hits = this.raycaster.intersectObjects(candidateMeshes, false);
     if (hits.length > 0) {
       this.laserDot.position.copy(hits[0].point);
-      this.laserDot.visible = true;
+      this.laserBeam.scale.z = Math.max(0.2, hits[0].distance);
     } else {
-      // Project dot onto ground or distant clearing background (z = -12)
       this.laserDot.position.copy(origin).addScaledVector(direction, 10.0);
-      this.laserDot.visible = true;
+      this.laserBeam.scale.z = 10.0;
     }
+    this.laserDot.visible = true;
   }
 }

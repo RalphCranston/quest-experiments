@@ -43,9 +43,10 @@ export class Scoreboard {
     // State data
     this.round = 1;
     this.score = 0;
+    this.pops = 0;
     this.highScore = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
     this.timeLeft = 60;
-    this.statusText = 'SHOOT TARGET TO START HUNT!';
+    this.statusText = 'SHOOT TARGET TO START (60s)!';
     this.statusColor = '#fbbf24';
 
     this.lastRenderTime = 0;
@@ -180,11 +181,15 @@ export class Scoreboard {
     return this.targetGroup.visible;
   }
 
-  setData({ round, score, timeLeft, statusText, statusColor = '#fbbf24' }) {
+  setData({ round, score, pops, timeLeft, statusText, statusColor = '#fbbf24' }) {
     let changed = false;
 
     if (round !== undefined && round !== this.round) {
       this.round = round;
+      changed = true;
+    }
+    if (pops !== undefined && pops !== this.pops) {
+      this.pops = pops;
       changed = true;
     }
     if (score !== undefined && score !== this.score) {
@@ -237,11 +242,11 @@ export class Scoreboard {
     ctx.textBaseline = 'middle';
     ctx.fillText('🎪  BALLOON BUCK GALLERY  🎪', w / 2, 52);
 
-    // Sub-header Row: ROUND & HIGH SCORE
+    // Sub-header Row: ROUND, POPS & HIGH SCORE
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`ROUND: ${this.round}`, 48, 124);
+    ctx.fillText(`ROUND: ${this.round}   |   POPS: ${this.pops}`, 48, 124);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f59e0b';
