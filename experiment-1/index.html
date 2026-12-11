@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Quest Experiment 1</title>
+    <title>Balloon Buck Gallery</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
@@ -11,6 +11,11 @@
         background: #0d1117;
         color: #f0f6fc;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        user-select: none;
+      }
+      canvas {
+        display: block;
+        cursor: crosshair;
       }
       #hud {
         position: fixed;
@@ -19,38 +24,102 @@
         z-index: 10;
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        max-width: 340px;
-        padding: 14px 16px;
-        border-radius: 12px;
-        background: rgba(13, 17, 23, 0.8);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        backdrop-filter: blur(8px);
+        gap: 12px;
+        max-width: 360px;
+        padding: 16px 18px;
+        border-radius: 14px;
+        background: rgba(13, 17, 23, 0.82);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        backdrop-filter: blur(10px);
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
       }
-      h1 { font-size: 16px; font-weight: 600; }
+      .hud-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 18px;
+        font-weight: 800;
+        color: #fbbf24;
+        text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+      }
+      .instructions {
+        font-size: 12px;
+        line-height: 1.5;
+        color: #cbd5e1;
+        background: rgba(15, 23, 42, 0.6);
+        padding: 8px 10px;
+        border-radius: 8px;
+        border-left: 3px solid #f59e0b;
+      }
+      .instructions b { color: #fef08a; }
       .row { display: flex; flex-wrap: wrap; gap: 8px; }
       button {
-        padding: 8px 12px;
+        padding: 9px 15px;
         border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 8px;
-        background: #1f6feb;
+        background: #334155;
         color: #fff;
         font-size: 13px;
-        font-weight: 600;
+        font-weight: 700;
         cursor: pointer;
+        transition: all 0.15s ease;
       }
-      button:disabled { opacity: 0.45; cursor: not-allowed; }
-      button.secondary { background: #21262d; }
-      #status { font-size: 12px; color: #8b949e; line-height: 1.4; }
+      button:hover:not(:disabled) {
+        transform: translateY(-1px);
+        filter: brightness(1.15);
+      }
+      button.primary {
+        background: linear-gradient(135deg, #d97706, #f59e0b);
+        border-color: #fbbf24;
+        color: #000;
+        box-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
+      }
+      button:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+      #status { font-size: 11px; color: #94a3b8; line-height: 1.4; }
+      #crosshair {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 5;
+        width: 24px;
+        height: 24px;
+        opacity: 0.75;
+      }
+      #crosshair::before, #crosshair::after {
+        content: '';
+        position: absolute;
+        background: #ef4444;
+        box-shadow: 0 0 6px #ef4444;
+      }
+      #crosshair::before {
+        top: 11px;
+        left: 0;
+        width: 24px;
+        height: 2px;
+      }
+      #crosshair::after {
+        top: 0;
+        left: 11px;
+        width: 2px;
+        height: 24px;
+      }
     </style>
   </head>
   <body>
+    <div id="crosshair"></div>
     <div id="hud">
-      <h1>Quest Experiment 1</h1>
+      <div class="hud-title">🎪 Balloon Buck Gallery</div>
+      <div class="instructions">
+        • <b>Bucks (Antlers):</b> +100 pts (+50 bonus far/running)<br />
+        • <b>Does (No Antlers):</b> Instant Elimination!<br />
+        • <b>Quest 3:</b> Point cork rifle & pull Trigger.<br />
+        • <b>Desktop:</b> Aim with mouse, Click to shoot!
+      </div>
       <div class="row">
+        <button id="btn-ar" class="primary" disabled>Enter AR (Passthrough)</button>
         <button id="btn-vr" disabled>Enter VR</button>
-        <button id="btn-ar" disabled>Enter AR</button>
-        <button id="btn-gemini" class="secondary">Test Gemini</button>
       </div>
       <div id="status">Checking WebXR support…</div>
     </div>
