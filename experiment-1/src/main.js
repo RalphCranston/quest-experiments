@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { sound } from './audio.js';
 import { ParticleManager } from './particles.js';
-import { BalloonDeer, BalloonRabbit, FIELD_BOUNDS } from './balloonDeer.js';
+import { BalloonDeer, BalloonRabbit, BalloonDog, BalloonDuck, FIELD_BOUNDS } from './balloonDeer.js';
+import { BalloonBear } from './balloonBear.js';
 import { BalloonForest } from './balloonForest.js';
 import { GalleryCounter } from './galleryCounter.js';
 import { Scoreboard } from './scoreboard.js';
@@ -16,6 +17,9 @@ const hudEl = document.getElementById('hud');
 
 // --- Three.js Scene, Camera, Renderer ---
 const scene = new THREE.Scene();
+
+// Subtle matching woodland mist fog fading distant trees into pale fog
+scene.fog = new THREE.FogExp2(0x526158, 0.042);
 
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
 // Player stands in front of gallery counter at eye level (y = 1.6m, z = 0m)
@@ -60,49 +64,72 @@ const pistol = new CorkPistol(scene, camera);
 
 pistol.attachToDesktop();
 
-// --- Game State & Timed Arcade Rules ---
-// State: 'IDLE' | 'IN_ROUND' | 'ROUND_OVER'
+// Start looping woodland ambience on first user interaction
+function initAmbience() {
+  sound.startWoodlandAmbience();
+}
+window.addEventListener('click', initAmbience, { once: true });
+window.addEventListener('keydown', initAmbience, { once: true });
+window.addEventListener('pointerdown', initAmbience, { once: true });
+
+// --- Game State & Match Structure ---
+// States: 'IDLE' | 'ROUND_1' | 'INTERMISSION_1' | 'ROUND_2' | 'INTERMISSION_2' | 'ROUND_3' | 'BEAR_ATTACK' | 'BONUS_ROUND' | 'MATCH_COMPLETE' | 'GAME_OVER'
 let gameState = 'IDLE';
 let currentRound = 1;
 let currentScore = 0;
 let currentPops = 0;
-let roundTimer = 60.0;
+let roundTimer = 45.0;
 let lastTickSecond = -1;
 
-// --- Animal Spawning (Bucks, Does, & Pop-Up Rabbits) ---
 const animals = [];
+let activeBear = null;
+
+// Population targets for regular hunting rounds
 const TARGET_DEER_COUNT = 4;
 const TARGET_RABBIT_COUNT = 2;
 let deerSpawnTimer = 0;
 let rabbitSpawnTimer = 0;
 
-function spawnDeer(fromEdge = false) {
+// Population targets for 20s Bonus Round
+const TARGET_BONUS_CRITTERS = 8;
+let bonusSpawnTimer = 0;
+
+// --- Spawning Logic ---
+function spawnDeer(fromCover = false) {
   const livingBucks = animals.filter((a) => a.isAlive && a.kind === 'buck').length;
   // Guarantee at least 2 bucks on the field at any time
   const isBuck = livingBucks < 2 ? true : Math.random() < 0.52;
 
   let x, z, heading;
-  if (fromEdge) {
+  const coverSpots = forest.getTreeSpawnSpots();
+
+  if (fromCover && coverSpots.length > 0 && Math.random() < 0.65) {
+    // Emerge stepping out from behind a sturdy foreground/midground tree!
+    const spot = coverSpots[Math.floor(Math.random() * coverSpots.length)];
+    x = spot.x;
+    z = spot.z;
+    // Aim toward center of playable clearing
+    heading = Math.atan2(0 - x, -7.0 - z) + (Math.random() - 0.5) * 0.4;
+  } else if (fromCover) {
+    // Enter from side/back clearing edges
     const entry = Math.random();
-    if (entry < 0.38) {
-      // Pop out from left forest edge heading +X (heading = +PI/2)
-      x = FIELD_BOUNDS.minX + 0.1;
-      z = -4.0 - Math.random() * 6.2;
+    if (entry < 0.45) {
+      x = FIELD_BOUNDS.minX + 0.15;
+      z = -4.0 - Math.random() * 7.5;
       heading = Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-    } else if (entry < 0.76) {
-      // Pop out from right forest edge heading -X (heading = -PI/2)
-      x = FIELD_BOUNDS.maxX - 0.1;
-      z = -4.0 - Math.random() * 6.2;
+    } else if (entry < 0.9) {
+      x = FIELD_BOUNDS.maxX - 0.15;
+      z = -4.0 - Math.random() * 7.5;
       heading = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
     } else {
-      // Pop out from back forest edge heading +Z toward clearing (heading = 0)
-      x = (Math.random() - 0.5) * 7.6;
-      z = FIELD_BOUNDS.minZ + 0.1;
+      x = (Math.random() - 0.5) * 8.5;
+      z = FIELD_BOUNDS.minZ + 0.15;
       heading = (Math.random() - 0.5) * 0.5;
     }
   } else {
-    x = (Math.random() - 0.5) * 7.6;
-    z = -4.2 - Math.random() * 6.0;
+    // Initial clearing distribution
+    x = (Math.random() - 0.5) * 8.5;
+    z = -4.2 - Math.random() * 7.0;
     heading = Math.random() * Math.PI * 2;
   }
 
@@ -110,7 +137,7 @@ function spawnDeer(fromEdge = false) {
     isBuck,
     position: new THREE.Vector3(x, 0, z),
     heading,
-    initialState: fromEdge ? 'CAUTIOUS_WALK' : 'GRAZING',
+    initialState: fromCover ? 'CAUTIOUS_WALK' : 'GRAZING',
   });
 
   scene.add(deer.group);
@@ -118,16 +145,16 @@ function spawnDeer(fromEdge = false) {
   return deer;
 }
 
-function spawnRabbit() {
+function spawnRabbit(isBonus = false) {
   const spots = forest.getPopUpSpots();
   let x, z;
   if (spots.length > 0 && Math.random() < 0.75) {
     const spot = spots[Math.floor(Math.random() * spots.length)];
-    x = spot.x + (Math.random() - 0.5) * 0.5;
+    x = spot.x + (Math.random() - 0.5) * 0.4;
     z = spot.z + (Math.random() - 0.5) * 0.3;
   } else {
-    x = (Math.random() - 0.5) * 7.5;
-    z = -4.0 - Math.random() * 6.0;
+    x = (Math.random() - 0.5) * 8.0;
+    z = -4.0 - Math.random() * 7.0;
   }
 
   x = THREE.MathUtils.clamp(x, FIELD_BOUNDS.minX + 0.5, FIELD_BOUNDS.maxX - 0.5);
@@ -137,6 +164,7 @@ function spawnRabbit() {
   const rabbit = new BalloonRabbit({
     position: new THREE.Vector3(x, 0, z),
     heading,
+    isBonus,
   });
 
   scene.add(rabbit.group);
@@ -144,82 +172,234 @@ function spawnRabbit() {
   return rabbit;
 }
 
+function spawnBonusCritter() {
+  const choice = Math.random();
+  let critter;
+
+  if (choice < 0.35) {
+    critter = spawnRabbit(true);
+  } else if (choice < 0.7) {
+    // Twisted balloon dog galloping across clearing
+    const startLeft = Math.random() < 0.5;
+    const x = startLeft ? FIELD_BOUNDS.minX + 0.2 : FIELD_BOUNDS.maxX - 0.2;
+    const z = -4.0 - Math.random() * 7.5;
+    const heading = startLeft
+      ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.4
+      : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
+
+    critter = new BalloonDog({
+      position: new THREE.Vector3(x, 0, z),
+      heading,
+    });
+    scene.add(critter.group);
+    animals.push(critter);
+  } else {
+    // Balloon duck waddling across clearing
+    const startLeft = Math.random() < 0.5;
+    const x = startLeft ? FIELD_BOUNDS.minX + 0.2 : FIELD_BOUNDS.maxX - 0.2;
+    const z = -4.0 - Math.random() * 7.5;
+    const heading = startLeft
+      ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.4
+      : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
+
+    critter = new BalloonDuck({
+      position: new THREE.Vector3(x, 0, z),
+      heading,
+    });
+    scene.add(critter.group);
+    animals.push(critter);
+  }
+
+  return critter;
+}
+
+function clearAllAnimals() {
+  for (let i = animals.length - 1; i >= 0; i--) {
+    animals[i].destroy(scene);
+  }
+  animals.length = 0;
+  activeBear = null;
+}
+
 // Initial gallery wildlife
 for (let i = 0; i < TARGET_DEER_COUNT; i++) {
   spawnDeer(false);
 }
 for (let i = 0; i < TARGET_RABBIT_COUNT; i++) {
-  spawnRabbit();
+  spawnRabbit(false);
 }
 
-// --- Start / Restart Timed Round ---
-function startNewRound(isNextRound = true) {
-  if (isNextRound) {
-    currentRound++;
-  } else {
-    currentRound = 1;
-  }
+// --- Match Progression ---
+function startMatch() {
   currentScore = 0;
   currentPops = 0;
-  roundTimer = 60.0;
+  startRound(1);
+}
+
+function startRound(roundNum) {
+  currentRound = roundNum;
+  roundTimer = 45.0;
   lastTickSecond = -1;
-  gameState = 'IN_ROUND';
+  gameState = roundNum === 1 ? 'ROUND_1' : roundNum === 2 ? 'ROUND_2' : 'ROUND_3';
 
   scoreboard.setTargetVisible(false);
   scoreboard.setData({
-    round: currentRound,
+    round: `ROUND ${currentRound}/3`,
     score: currentScore,
     pops: currentPops,
     timeLeft: roundTimer,
-    statusText: 'POP AS MANY AS YOU CAN IN 60s!',
+    statusText: `ROUND ${currentRound}/3: HUNT BUCKS! WATCH FOR DOES!`,
     statusColor: '#fbbf24',
   });
 
   sound.playStartFanfare();
 }
 
+function startBearAttack() {
+  gameState = 'BEAR_ATTACK';
+  roundTimer = 0;
+  lastTickSecond = -1;
+
+  clearAllAnimals();
+
+  // Announce Bear Attack!
+  scoreboard.setTargetVisible(false);
+  scoreboard.setData({
+    round: 'BEAR ATTACK!',
+    score: currentScore,
+    pops: currentPops,
+    timeLeft: 0,
+    statusText: 'BEAR ATTACK! STOP IT!',
+    statusColor: '#ef4444',
+  });
+
+  sound.playBearRoar();
+
+  // Spawn Boss Bear emerging from behind deep trees (z = -14.5)
+  activeBear = new BalloonBear({ position: new THREE.Vector3(0, 0, -14.5) });
+  scene.add(activeBear.group);
+  animals.push(activeBear);
+}
+
+function startBonusRound() {
+  gameState = 'BONUS_ROUND';
+  roundTimer = 20.0;
+  lastTickSecond = -1;
+  bonusSpawnTimer = 0;
+
+  clearAllAnimals();
+
+  scoreboard.setTargetVisible(false);
+  scoreboard.setData({
+    round: 'BONUS (20s)',
+    score: currentScore,
+    pops: currentPops,
+    timeLeft: roundTimer,
+    statusText: '20s BONUS FRENZY! POP CRITTERS!',
+    statusColor: '#38bdf8',
+  });
+
+  sound.playStartFanfare();
+
+  // Rapid initial spawn of bonus critters
+  for (let i = 0; i < TARGET_BONUS_CRITTERS; i++) {
+    spawnBonusCritter();
+  }
+}
+
 function handleStartTargetHit() {
   particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 50);
   sound.playBalloonPop(true);
 
-  if (gameState === 'IDLE') {
-    startNewRound(false);
-  } else if (gameState === 'ROUND_OVER') {
-    startNewRound(true);
+  if (gameState === 'IDLE' || gameState === 'GAME_OVER' || gameState === 'MATCH_COMPLETE') {
+    startMatch();
+  } else if (gameState === 'INTERMISSION_1') {
+    startRound(2);
+  } else if (gameState === 'INTERMISSION_2') {
+    startRound(3);
   }
 }
 
-// --- Firing Action & Hit Handling ---
+// --- Shooting & Hit Handling ---
 function handleShot() {
+  initAmbience();
+
   const hit = pistol.fire(animals, scoreboard.targetHitbox);
   if (!hit) return;
 
   if (hit.type === 'start_target') {
     handleStartTargetHit();
   } else if (hit.type === 'animal') {
-    if (gameState !== 'IN_ROUND') return;
+    const isHuntingRound =
+      gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3';
+    const isBearFight = gameState === 'BEAR_ATTACK';
+    const isBonus = gameState === 'BONUS_ROUND';
 
-    currentScore += hit.points;
-    currentPops += 1;
+    if (!isHuntingRound && !isBearFight && !isBonus) return;
 
-    particles.spawnPopBurst(hit.point, hit.color, 45);
-    particles.spawnScorePopup(
-      hit.point,
-      hit.bonusText,
-      hit.isBonus ? '#fde047' : hit.kind === 'buck' ? '#38bdf8' : '#4ade80'
-    );
+    // 1. Wounded Animal (Buck hit 1/2 or Bear flinch)
+    if (hit.isWounded) {
+      particles.spawnAirLeakPuff(hit.point, hit.color || 0xffffff);
+      particles.spawnScorePopup(hit.point, hit.bonusText, '#f97316');
 
-    sound.playBalloonPop(hit.isBuck);
-    if (hit.isBonus) {
-      sound.playBonusDing();
+      scoreboard.setData({
+        statusText: hit.bonusText,
+        statusColor: '#f97316',
+      });
+      return;
     }
 
-    scoreboard.setData({
-      score: currentScore,
-      pops: currentPops,
-      statusText: hit.bonusText,
-      statusColor: hit.isBonus ? '#fde047' : '#38bdf8',
-    });
+    // 2. Killed Animal (Instant kill, downed buck, doe penalty, bear slain, or bonus critter)
+    if (hit.isKilled) {
+      currentScore = Math.max(-9999, currentScore + hit.points);
+      if (hit.points > 0) {
+        currentPops += 1;
+      }
+
+      const burstCount = hit.kind === 'bear' ? 75 : 45;
+      particles.spawnPopBurst(hit.point, hit.color, burstCount);
+
+      const popupColor =
+        hit.kind === 'doe'
+          ? '#ef4444'
+          : hit.isBonus
+          ? '#fde047'
+          : hit.kind === 'buck'
+          ? '#38bdf8'
+          : '#4ade80';
+
+      particles.spawnScorePopup(hit.point, hit.bonusText, popupColor);
+
+      if (hit.sound === 'doe_fail') {
+        sound.playDoeDeflate();
+        sound.playEliminatedBuzzer();
+      } else if (hit.sound === 'bear_slain') {
+        sound.playBalloonPop(true);
+        sound.playBonusDing();
+        sound.playRoundComplete();
+      } else {
+        sound.playBalloonPop(hit.isBuck);
+        if (hit.isBonus) {
+          sound.playBonusDing();
+        }
+      }
+
+      scoreboard.setData({
+        score: currentScore,
+        pops: currentPops,
+        statusText: hit.bonusText,
+        statusColor: popupColor,
+      });
+
+      // Bear defeated -> Transition to Bonus Round!
+      if (hit.kind === 'bear' && gameState === 'BEAR_ATTACK') {
+        setTimeout(() => {
+          if (gameState === 'BEAR_ATTACK') {
+            startBonusRound();
+          }
+        }, 800);
+      }
+    }
   }
 }
 
@@ -239,6 +419,7 @@ function onXRControllerConnected(evt) {
 }
 
 function onXRSelectStart(evt) {
+  initAmbience();
   if (primaryController !== evt.target) {
     primaryController = evt.target;
     pistol.attachToController(primaryController);
@@ -367,8 +548,11 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   const elapsedTime = clock.getElapsedTime();
 
-  // 1. Update Round Timer
-  if (gameState === 'IN_ROUND') {
+  // 1. Timed Round State Machine
+  const isHuntingRound =
+    gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3';
+
+  if (isHuntingRound) {
     roundTimer -= dt;
     const currentSec = Math.ceil(roundTimer);
 
@@ -379,36 +563,103 @@ renderer.setAnimationLoop(() => {
 
     if (roundTimer <= 0) {
       roundTimer = 0;
-      gameState = 'ROUND_OVER';
+      if (gameState === 'ROUND_1') {
+        gameState = 'INTERMISSION_1';
+        sound.playRoundComplete();
+        scoreboard.setData({
+          timeLeft: 0,
+          statusText: 'ROUND 1 COMPLETE! SHOOT TARGET FOR ROUND 2',
+          statusColor: '#4ade80',
+        });
+        scoreboard.setTargetVisible(true, 'ROUND 2');
+      } else if (gameState === 'ROUND_2') {
+        gameState = 'INTERMISSION_2';
+        sound.playRoundComplete();
+        scoreboard.setData({
+          timeLeft: 0,
+          statusText: 'ROUND 2 COMPLETE! SHOOT TARGET FOR ROUND 3',
+          statusColor: '#4ade80',
+        });
+        scoreboard.setTargetVisible(true, 'ROUND 3');
+      } else if (gameState === 'ROUND_3') {
+        // End of Round 3 -> TRIGGER BEAR ATTACK!
+        startBearAttack();
+      }
+    } else {
+      scoreboard.setData({ timeLeft: roundTimer });
+    }
+  } else if (gameState === 'BEAR_ATTACK') {
+    // Check if Bear reached the counter (z >= -2.1)
+    if (activeBear && activeBear.hasReachedCounter) {
+      sound.playBearAttack();
+      sound.playEliminatedBuzzer();
+      gameState = 'GAME_OVER';
+      scoreboard.setData({
+        round: 'GAME OVER',
+        timeLeft: 0,
+        statusText: 'MAULED BY THE BEAR! GAME OVER',
+        statusColor: '#ef4444',
+      });
+      scoreboard.setTargetVisible(true, 'PLAY AGAIN');
+    }
+  } else if (gameState === 'BONUS_ROUND') {
+    roundTimer -= dt;
+    const currentSec = Math.ceil(roundTimer);
+
+    if (currentSec <= 10 && currentSec > 0 && currentSec !== lastTickSecond) {
+      sound.playTick();
+      lastTickSecond = currentSec;
+    }
+
+    if (roundTimer <= 0) {
+      roundTimer = 0;
+      gameState = 'MATCH_COMPLETE';
       sound.playRoundComplete();
+      clearAllAnimals();
+
+      // Persist High Score
+      const high = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
+      if (currentScore > high) {
+        localStorage.setItem('balloon_buck_high', currentScore.toString());
+      }
 
       scoreboard.setData({
+        round: 'MATCH COMPLETE',
         timeLeft: 0,
-        statusText: `TIME! ${currentPops} POPS — SCORE: ${currentScore}`,
+        statusText: `MATCH COMPLETE! FINAL SCORE: ${currentScore}`,
         statusColor: '#4ade80',
       });
-      scoreboard.setTargetVisible(true, 'SHOOT FOR NEXT ROUND!');
+      scoreboard.setTargetVisible(true, 'PLAY AGAIN');
     } else {
       scoreboard.setData({ timeLeft: roundTimer });
     }
   }
 
-  // 2. Manage Pop-In / Pop-Out Wildlife Population
-  deerSpawnTimer += dt;
-  const activeDeerCount = animals.filter((a) => a.isAlive && a.kind !== 'rabbit').length;
-  if (deerSpawnTimer > 1.2 && activeDeerCount < TARGET_DEER_COUNT) {
-    spawnDeer(true);
-    deerSpawnTimer = 0;
+  // 2. Animal Population Spawning & Management
+  if (isHuntingRound || gameState === 'IDLE' || gameState.startsWith('INTERMISSION')) {
+    deerSpawnTimer += dt;
+    const activeDeerCount = animals.filter((a) => a.isAlive && a.kind !== 'rabbit').length;
+    if (deerSpawnTimer > 1.2 && activeDeerCount < TARGET_DEER_COUNT) {
+      spawnDeer(true);
+      deerSpawnTimer = 0;
+    }
+
+    rabbitSpawnTimer += dt;
+    const activeRabbitCount = animals.filter((a) => a.isAlive && a.kind === 'rabbit').length;
+    if (rabbitSpawnTimer > 1.6 && activeRabbitCount < TARGET_RABBIT_COUNT) {
+      spawnRabbit(false);
+      rabbitSpawnTimer = 0;
+    }
+  } else if (gameState === 'BONUS_ROUND') {
+    bonusSpawnTimer += dt;
+    const activeCritterCount = animals.filter((a) => a.isAlive).length;
+    if (bonusSpawnTimer > 0.35 && activeCritterCount < TARGET_BONUS_CRITTERS) {
+      spawnBonusCritter();
+      bonusSpawnTimer = 0;
+    }
   }
 
-  rabbitSpawnTimer += dt;
-  const activeRabbitCount = animals.filter((a) => a.isAlive && a.kind === 'rabbit').length;
-  if (rabbitSpawnTimer > 1.6 && activeRabbitCount < TARGET_RABBIT_COUNT) {
-    spawnRabbit();
-    rabbitSpawnTimer = 0;
-  }
-
-  // Clean up popped or forest-retreated animals
+  // Clean up popped or escaped animals
   for (let i = animals.length - 1; i >= 0; i--) {
     const a = animals[i];
     if (!a.isAlive) {

@@ -41,12 +41,12 @@ export class Scoreboard {
     this._buildTarget();
 
     // State data
-    this.round = 1;
+    this.round = 'ROUND 1/3';
     this.score = 0;
     this.pops = 0;
     this.highScore = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
-    this.timeLeft = 60;
-    this.statusText = 'SHOOT TARGET TO START (60s)!';
+    this.timeLeft = 45;
+    this.statusText = 'SHOOT TARGET TO START (ROUND 1/3)!';
     this.statusColor = '#fbbf24';
 
     this.lastRenderTime = 0;
@@ -246,7 +246,11 @@ export class Scoreboard {
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`ROUND: ${this.round}   |   POPS: ${this.pops}`, 48, 124);
+    const roundLabel =
+      typeof this.round === 'string'
+        ? this.round
+        : `ROUND: ${this.round}/3`;
+    ctx.fillText(`${roundLabel}   |   POPS: ${this.pops}`, 48, 124);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f59e0b';
@@ -271,10 +275,15 @@ export class Scoreboard {
     ctx.textAlign = 'center';
     ctx.fillText('SCORE', 263, 202);
 
-    // Big score digits with leading zero padding
-    const scoreStr = this.score.toString().padStart(4, '0');
+    // Big score digits: formats negative or positive score cleanly
+    let scoreStr = '';
+    if (this.score < 0) {
+      scoreStr = `-${Math.abs(this.score).toString().padStart(3, '0')}`;
+    } else {
+      scoreStr = this.score.toString().padStart(4, '0');
+    }
     ctx.font = '900 78px "Impact", -apple-system, sans-serif';
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = this.score < 0 ? '#ef4444' : '#38bdf8';
     ctx.fillText(scoreStr, 263, 280);
 
     // 2. Right Box: TIME LEFT

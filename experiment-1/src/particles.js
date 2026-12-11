@@ -95,6 +95,70 @@ export class ParticleManager {
     });
   }
 
+  // Spawn air-leak puff when an animal is wounded (leaking high-pressure latex air)
+  spawnAirLeakPuff(position, primaryColor = 0xffffff, count = 18) {
+    const puffGeom = new THREE.SphereGeometry(0.04, 6, 6);
+    const col = new THREE.Color(primaryColor);
+
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: col,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+
+      const mesh = new THREE.Mesh(puffGeom, mat);
+      mesh.position.copy(position);
+
+      mesh.position.x += (Math.random() - 0.5) * 0.08;
+      mesh.position.y += (Math.random() - 0.5) * 0.08;
+      mesh.position.z += (Math.random() - 0.5) * 0.08;
+
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(Math.random() * 2 - 1);
+      const speed = 1.2 + Math.random() * 2.2;
+
+      const vx = Math.sin(phi) * Math.cos(theta) * speed;
+      const vy = Math.cos(phi) * speed + 0.5;
+      const vz = Math.sin(phi) * Math.sin(theta) * speed;
+
+      const particle = {
+        mesh,
+        vel: new THREE.Vector3(vx, vy, vz),
+        rotVel: new THREE.Vector3(0, 0, 0),
+        life: 0,
+        maxLife: 0.35 + Math.random() * 0.25,
+        scale: 0.6 + Math.random() * 0.6,
+      };
+
+      mesh.scale.setScalar(particle.scale);
+      this.scene.add(mesh);
+      this.particles.push(particle);
+    }
+
+    // Expanding wispy shock ring
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xcccccc,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(this.ringGeom, ringMat);
+    ringMesh.position.copy(position);
+    ringMesh.lookAt(position.x, position.y + 1, position.z);
+    this.scene.add(ringMesh);
+
+    this.rings.push({
+      mesh: ringMesh,
+      scale: 0.05,
+      maxScale: 0.65,
+      life: 0,
+      maxLife: 0.2,
+    });
+  }
+
   // Floating 3D score popup (+100, +150 BONUS!, etc.)
   spawnScorePopup(position, text, colorStr = '#fbbf24') {
     const canvas = document.createElement('canvas');

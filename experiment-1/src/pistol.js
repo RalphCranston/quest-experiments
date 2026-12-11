@@ -324,7 +324,7 @@ export class CorkPistol {
             target: data.target,
           };
         } else if (data.animal && data.animal.isAlive) {
-          const popData = data.animal.pop();
+          const popData = data.animal.pop(data.part);
           if (popData) {
             hitResult = {
               type: 'animal',

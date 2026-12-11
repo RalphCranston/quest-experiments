@@ -3,37 +3,34 @@ import { sound } from './audio.js';
 
 // Playable gallery clearing bounds (strictly in front of back forest wall & behind counter)
 export const FIELD_BOUNDS = {
-  minX: -5.2,
-  maxX: 5.2,
-  minZ: -11.2,
-  maxZ: -3.4,
+  minX: -6.0,
+  maxX: 6.0,
+  minZ: -14.0,
+  maxZ: -3.2,
 };
 
-const BUCK_PALETTES = [
-  0x8b3a1a, // deep chestnut
-  0xd97706, // golden amber
-  0x92400e, // rich caramel
-  0xa8201a, // ruby bronze
-  0xb45309, // burnt honey
+// Subtle Whitetail Deer Woodland Latex Colors (VERY SIMILAR for both Bucks and Does!)
+// Requires players to look closely for antlers!
+const DEER_PALETTES = [
+  0x7a5c42, // natural tawny brown
+  0x86684c, // muted fawn
+  0x6d5139, // earthy russet
+  0x6e6254, // warm grey-brown
 ];
 
-const DOE_PALETTES = [
-  0xe07a5f, // warm fawn peach
-  0xf4a261, // soft honey apricot
-  0xee9b00, // golden butterscotch
-  0xd48c70, // rose fawn
-  0xf2cc8f, // pastel cream tan
-];
+// Realistic muted bone/tan antlers (readable silhouette, not neon)
+const ANTLER_COLOR = 0xb8a88c;
 
-const RABBIT_PALETTES = [
-  0xf8fafc, // marshmallow white
-  0xf9a8d4, // cotton-candy pink
-  0xa5b4fc, // periwinkle balloon
-  0xfde047, // lemon drop
-  0xfdba74, // peach puff
+// Vibrant Party Balloon Colors for Bonus Round Small Animals (Rabbit, Dog, Duck)
+const CRITTER_PALETTES = [
+  0xf43f5e, // hot pink
+  0x10b981, // emerald lime
+  0x06b6d4, // bright cyan
+  0xf59e0b, // amber gold
+  0x8b5cf6, // electric purple
+  0xf97316, // vibrant orange
+  0xfacc15, // rubber duck yellow
 ];
-
-const ANTLER_COLOR = 0xfef08a; // glossy ivory/golden horn
 
 function normalizeAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -44,43 +41,51 @@ function normalizeAngle(a) {
 /**
  * Procedural Glossy Balloon Animal Deer (Bucks & Does)
  * Built facing local +Z (world forward = (+sin(heading), 0, +cos(heading))).
+ * Features exact vital hitboxes: 'head' (head/neck), 'heart' (chest/brisket), 'body' (torso/flanks/antlers).
  */
 export class BalloonDeer {
-  constructor({ isBuck = true, position = new THREE.Vector3(), heading = 0, color = null, initialState = 'CAUTIOUS_WALK' } = {}) {
+  constructor({
+    isBuck = true,
+    position = new THREE.Vector3(),
+    heading = 0,
+    color = null,
+    initialState = 'CAUTIOUS_WALK',
+  } = {}) {
     this.isBuck = isBuck;
     this.kind = isBuck ? 'buck' : 'doe';
     this.isAlive = true;
     this.heading = heading;
     this.targetHeading = heading;
+    this.hitsTaken = 0;
 
+    // Both Bucks and Does draw from the exact same subtle natural palette
     if (!color) {
-      const palette = isBuck ? BUCK_PALETTES : DOE_PALETTES;
-      this.color = palette[Math.floor(Math.random() * palette.length)];
+      this.color = DEER_PALETTES[Math.floor(Math.random() * DEER_PALETTES.length)];
     } else {
       this.color = color;
     }
 
     this.latexMaterial = new THREE.MeshPhysicalMaterial({
       color: this.color,
-      roughness: 0.12,
+      roughness: 0.16,
       metalness: 0.0,
-      clearcoat: 1.0,
+      clearcoat: 0.95,
       clearcoatRoughness: 0.08,
       reflectivity: 0.85,
     });
 
     this.accentMaterial = new THREE.MeshPhysicalMaterial({
       color: 0x221c18,
-      roughness: 0.2,
+      roughness: 0.22,
       clearcoat: 0.8,
     });
 
     this.antlerMaterial = new THREE.MeshPhysicalMaterial({
       color: ANTLER_COLOR,
-      roughness: 0.14,
+      roughness: 0.2,
       metalness: 0.02,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.1,
     });
 
     this.group = new THREE.Group();
@@ -98,13 +103,13 @@ export class BalloonDeer {
     // State Machine: 'GRAZING' | 'CAUTIOUS_WALK' | 'ALERT_FREEZE' | 'BOUNDING' | 'RETREATING'
     this.state = initialState;
     this.stateTimer = 2.5 + Math.random() * 2.5;
-    this.galleryLifetime = 15.0 + Math.random() * 9.0; // ducks back into forest after crossing clearing
+    this.galleryLifetime = 16.0 + Math.random() * 8.0;
 
-    // Spawn pop-in animation
+    // Spawn pop-in scale
     this.spawnScale = 0.15;
     this.group.scale.setScalar(this.spawnScale);
 
-    // Locomotion & Gait parameters
+    // Locomotion & Gait
     this.walkCycle = Math.random();
     this.walkSpeed = 1.15;
     this.boundPhase = 0;
@@ -125,7 +130,7 @@ export class BalloonDeer {
   }
 
   _buildModel() {
-    // 1. Torso
+    // 1. Torso (barrel-shaped sausage balloon)
     const torsoGeom = new THREE.CapsuleGeometry(0.14, 0.44, 10, 14);
     torsoGeom.rotateX(Math.PI / 2);
     this.torsoMesh = new THREE.Mesh(torsoGeom, this.latexMaterial);
@@ -133,7 +138,13 @@ export class BalloonDeer {
     this.torsoMesh.receiveShadow = true;
     this.torsoGroup.add(this.torsoMesh);
 
-    this._addHitbox(this.torsoGroup, 0.25, 'torso', new THREE.Vector3(0, 0, 0));
+    // VITAL HITBOX: HEART (Front chest / shoulder / brisket zone behind front legs)
+    // Generous enough to aim for cleanly in VR
+    this._addHitbox(this.torsoGroup, 0.22, 'heart', new THREE.Vector3(0, -0.04, 0.14));
+
+    // NON-VITAL HITBOXES: BODY (Mid-torso, flanks & rear)
+    this._addHitbox(this.torsoGroup, 0.24, 'body', new THREE.Vector3(0, 0.0, -0.1));
+    this._addHitbox(this.torsoGroup, 0.20, 'body', new THREE.Vector3(0, 0.0, -0.26));
 
     // Tail (-Z)
     const tailPivot = new THREE.Group();
@@ -168,7 +179,8 @@ export class BalloonDeer {
     neckMesh.rotation.x = Math.PI * 0.12;
     this.neckSegment.add(neckMesh);
 
-    this._addHitbox(this.neckSegment, 0.15, 'neck', new THREE.Vector3(0, 0.14, 0.05));
+    // Neck hitbox counts toward head vital zone
+    this._addHitbox(this.neckSegment, 0.17, 'head', new THREE.Vector3(0, 0.14, 0.05));
 
     // 3. Head (+Z)
     this.headPivot = new THREE.Group();
@@ -191,7 +203,8 @@ export class BalloonDeer {
     noseMesh.position.set(0, -0.01, 0.28);
     this.headPivot.add(noseMesh);
 
-    this._addHitbox(this.headPivot, 0.19, 'head', new THREE.Vector3(0, 0.02, 0.12));
+    // VITAL HITBOX: HEAD
+    this._addHitbox(this.headPivot, 0.22, 'head', new THREE.Vector3(0, 0.04, 0.12));
 
     // Ears
     this.earsPivot = new THREE.Group();
@@ -209,14 +222,15 @@ export class BalloonDeer {
     rightEar.rotation.set(0.3, 0.4, 0.6);
     this.earsPivot.add(rightEar);
 
-    // 4. Antlers (Bucks only)
+    // 4. Antlers (Bucks only - realistic muted bone/tan)
     if (this.isBuck) {
       this.antlerPivot = new THREE.Group();
       this.antlerPivot.position.set(0, 0.11, 0.02);
       this.headPivot.add(this.antlerPivot);
 
       this._buildAntlers(this.antlerPivot);
-      this._addHitbox(this.antlerPivot, 0.27, 'antler', new THREE.Vector3(0, 0.2, 0.05));
+      // Antlers count as non-vital body hit
+      this._addHitbox(this.antlerPivot, 0.26, 'body', new THREE.Vector3(0, 0.2, 0.05));
     }
 
     // 5. Legs
@@ -318,50 +332,54 @@ export class BalloonDeer {
     this.hitboxes.push({
       mesh: hitboxMesh,
       radius,
-      part,
+      part, // 'head' | 'heart' | 'body'
       animal: this,
       deer: this,
     });
   }
 
-  // Pick a safe interior waypoint biased toward lateral clearing crossings
   _pickInteriorWaypoint(preferOppositeSide = false) {
     const p = this.group.position;
     let targetX;
     if (preferOppositeSide) {
-      targetX = p.x >= 0 ? -(1.2 + Math.random() * 3.2) : 1.2 + Math.random() * 3.2;
+      targetX = p.x >= 0 ? -(1.5 + Math.random() * 3.8) : 1.5 + Math.random() * 3.8;
     } else {
-      targetX = (Math.random() - 0.5) * 8.6; // [-4.3, 4.3]
+      targetX = (Math.random() - 0.5) * 9.5; // [-4.75, 4.75]
     }
-    const targetZ = -3.9 - Math.random() * 6.5; // [-10.4, -3.9]
+    const targetZ = -4.0 - Math.random() * 8.0; // [-12.0, -4.0]
     this.waypoint.set(targetX, 0, targetZ);
   }
 
-  _pickEdgeHideout() {
+  _pickEdgeEscapeTree() {
+    // Choose an escape direction toward the deep or side tree lines
     const p = this.group.position;
-    const choice = Math.random();
-    if (choice < 0.42) {
-      this.waypoint.set(FIELD_BOUNDS.minX + 0.15, 0, THREE.MathUtils.clamp(p.z, -10.5, -4.0));
-    } else if (choice < 0.84) {
-      this.waypoint.set(FIELD_BOUNDS.maxX - 0.15, 0, THREE.MathUtils.clamp(p.z, -10.5, -4.0));
+    const sideChoice = Math.random();
+    if (sideChoice < 0.4) {
+      // Escape through left forest flank
+      this.waypoint.set(FIELD_BOUNDS.minX - 1.2, 0, THREE.MathUtils.clamp(p.z, -12.5, -4.5));
+    } else if (sideChoice < 0.8) {
+      // Escape through right forest flank
+      this.waypoint.set(FIELD_BOUNDS.maxX + 1.2, 0, THREE.MathUtils.clamp(p.z, -12.5, -4.5));
     } else {
-      this.waypoint.set(THREE.MathUtils.clamp(p.x, -4.2, 4.2), 0, FIELD_BOUNDS.minZ + 0.15);
+      // Escape deep into back trees
+      this.waypoint.set(THREE.MathUtils.clamp(p.x, -5.0, 5.0), 0, FIELD_BOUNDS.minZ - 1.5);
     }
+    this.targetHeading = Math.atan2(this.waypoint.x - p.x, this.waypoint.z - p.z);
   }
 
-  // Shot fired nearby: startle laterally across the clearing (never straight off-map)
   onShotFired(shotOrigin, loudPop = false) {
     if (!this.isAlive || this.state === 'RETREATING') return;
 
     const dist = this.group.position.distanceTo(shotOrigin);
-    if (dist < 6.0 || loudPop) {
+    if (dist < 6.5 || loudPop) {
       if (this.state !== 'BOUNDING') {
         this.state = 'BOUNDING';
         this.boundPhase = 0;
-        this.stateTimer = 2.6 + Math.random() * 1.8;
+        this.stateTimer = 2.8 + Math.random() * 2.0;
         this._pickInteriorWaypoint(true);
+        sound.playDeerSnort();
       }
-    } else if (dist < 11.5) {
+    } else if (dist < 12.0) {
       if (this.state === 'GRAZING' || this.state === 'CAUTIOUS_WALK') {
         this.state = 'ALERT_FREEZE';
         this.stateTimer = 1.0 + Math.random() * 0.9;
@@ -369,30 +387,119 @@ export class BalloonDeer {
     }
   }
 
-  pop() {
-    if (!this.isAlive) return null;
-    this.isAlive = false;
+  _onWounded() {
+    // 1. Play air hiss and squeak
+    sound.playWoundHiss();
+    sound.playDeerSnort();
 
-    const basePoints = this.isBuck ? 150 : 100;
-    const isFar = this.group.position.z < -8.0;
+    // 2. Slightly shrink and darken wounded balloon
+    this.group.scale.multiplyScalar(0.93);
+    this.latexMaterial.color.offsetHSL(0, 0, -0.06);
+
+    // 3. Rubbery wobble shock
+    this.antlerSpringVel.set((Math.random() - 0.5) * 28.0, (Math.random() - 0.5) * 28.0);
+    this.earSpringVel.set((Math.random() - 0.5) * 28.0, (Math.random() - 0.5) * 28.0);
+
+    // 4. BOLT rapidly toward a forest-edge escape tree!
+    this.state = 'RETREATING';
+    this.boundSpeed = 5.0; // High speed bolt
+    this.boundPhase = 0;
+    this.stateTimer = 5.5;
+    this._pickEdgeEscapeTree();
+  }
+
+  /**
+   * Hit resolution with vital-zone & wounding rules:
+   * - Buck + 'head' / 'heart': INSTANT KILL (+150 pts, +50 bonus)
+   * - Buck + 'body': Wounded (1/3, 2/3), dies on 3rd hit (+100 pts 'BUCK DOWN!')
+   * - Doe + ANY PART: INSTANT POP (-150 pts penalty, sad deflate + fail buzzer)
+   */
+  pop(part = 'body') {
+    if (!this.isAlive) return null;
+
+    // DOE shot ANYWHERE: DIES INSTANTLY (-150 pts penalty)
+    if (!this.isBuck) {
+      this.isAlive = false;
+      return {
+        isKilled: true,
+        isWounded: false,
+        kind: 'doe',
+        isBuck: false,
+        points: -150,
+        isBonus: false,
+        bonusText: 'DOE! -150',
+        position: this.group.position.clone().add(new THREE.Vector3(0, this.standHeight, 0)),
+        color: this.color,
+        sound: 'doe_fail',
+      };
+    }
+
+    // BUCK
+    const isVital = part === 'head' || part === 'heart';
+    const isFar = this.group.position.z < -8.5;
     const isBounding = this.state === 'BOUNDING' || this.state === 'RETREATING';
     const isBonus = isFar || isBounding;
-    const points = basePoints + (isBonus ? 50 : 0);
 
-    const label = this.isBuck ? 'BUCK' : 'DOE';
-    let bonusText = `+${points} ${label}!`;
-    if (isFar && isBounding) bonusText = `+${points} FAR ${label}!`;
-    else if (isBounding) bonusText = `+${points} RUNNING ${label}!`;
-    else if (isFar) bonusText = `+${points} LONG SHOT!`;
+    if (isVital) {
+      // INSTANT KILL!
+      this.isAlive = false;
+      const basePoints = 150;
+      const points = basePoints + (isBonus ? 50 : 0);
+      const vitalName = part === 'head' ? 'HEADSHOT' : 'HEART SHOT';
+      let bonusText = `+${points} ${vitalName}!`;
+      if (isFar && isBounding) bonusText = `+${points} RUNNING FAR ${vitalName}!`;
+      else if (isBounding) bonusText = `+${points} RUNNING ${vitalName}!`;
+      else if (isFar) bonusText = `+${points} LONG ${vitalName}!`;
+
+      return {
+        isKilled: true,
+        isWounded: false,
+        kind: 'buck',
+        isBuck: true,
+        points,
+        isBonus,
+        bonusText,
+        position: this.group.position.clone().add(new THREE.Vector3(0, this.standHeight, 0)),
+        color: this.color,
+        sound: 'pop',
+      };
+    }
+
+    // BUCK shot in non-vital area ('body', 'antler')
+    this.hitsTaken += 1;
+
+    if (this.hitsTaken >= 3) {
+      // 3rd hit downs the wounded buck!
+      this.isAlive = false;
+      return {
+        isKilled: true,
+        isWounded: false,
+        kind: 'buck',
+        isBuck: true,
+        points: 100,
+        isBonus: false,
+        bonusText: '+100 BUCK DOWN!',
+        position: this.group.position.clone().add(new THREE.Vector3(0, this.standHeight, 0)),
+        color: this.color,
+        sound: 'pop',
+      };
+    }
+
+    // Hits 1 or 2: Buck is wounded and bolts!
+    this._onWounded();
 
     return {
-      kind: this.kind,
-      isBuck: this.isBuck,
-      points,
-      isBonus,
-      bonusText,
+      isKilled: false,
+      isWounded: true,
+      kind: 'buck',
+      isBuck: true,
+      hitsTaken: this.hitsTaken,
+      points: 0,
+      isBonus: false,
+      bonusText: `WOUNDED! (${this.hitsTaken}/3)`,
       position: this.group.position.clone().add(new THREE.Vector3(0, this.standHeight, 0)),
-      color: this.color,
+      color: 0xffffff,
+      sound: 'wound_hiss',
     };
   }
 
@@ -408,11 +515,11 @@ export class BalloonDeer {
     this.stateTimer -= dt;
     this.galleryLifetime -= dt;
 
-    // After crossing the clearing for a while, dash cleanly into the nearest forest edge
+    // After crossing the clearing for a while, dash cleanly into nearest forest edge
     if (this.galleryLifetime <= 0 && this.state !== 'RETREATING') {
       this.state = 'RETREATING';
       this.stateTimer = 4.5;
-      this._pickEdgeHideout();
+      this._pickEdgeEscapeTree();
     }
 
     // State Transitions
@@ -462,6 +569,7 @@ export class BalloonDeer {
         break;
 
       case 'RETREATING':
+        // Escaped deep into tree cover
         if (distToWaypoint < 0.7 || this.stateTimer <= 0) {
           this.spawnScale = Math.max(0.01, this.spawnScale - dt * 4.0);
           this.group.scale.setScalar(this.spawnScale);
@@ -486,7 +594,7 @@ export class BalloonDeer {
       steerX /= wLen;
       steerZ /= wLen;
 
-      // Obstacle avoidance
+      // Obstacle avoidance (sturdy trees, rocks, logs)
       for (let i = 0; i < obstacles.length; i++) {
         const obs = obstacles[i];
         const dx = this.group.position.x - obs.x;
@@ -522,7 +630,7 @@ export class BalloonDeer {
       Math.abs(this.group.position.x) > FIELD_BOUNDS.maxX - 0.5 ||
       this.group.position.z < FIELD_BOUNDS.minZ + 0.5 ||
       this.group.position.z > FIELD_BOUNDS.maxZ - 0.4;
-    const turnRate = nearEdge ? 6.0 : 3.8;
+    const turnRate = nearEdge ? 6.5 : 4.0;
 
     const diff = normalizeAngle(this.targetHeading - this.heading);
     this.heading += diff * Math.min(dt * turnRate, 1.0);
@@ -539,8 +647,10 @@ export class BalloonDeer {
       this._animateBounding(dt);
     }
 
-    // Hard safety containment inside playable clearing
-    this._enforceBoundaries();
+    // Hard safety containment inside playable clearing (unless retreating into escape trees)
+    if (this.state !== 'RETREATING') {
+      this._enforceBoundaries();
+    }
 
     this._updateSpringPhysics(dt);
   }
@@ -742,17 +852,16 @@ export class BalloonDeer {
 
 /**
  * Pop-Up Glossy Balloon Rabbit
- * Pops up from behind cover islands/logs/bushes, twitches its ears, hops briefly,
- * and ducks back down if not shot in time!
  */
 export class BalloonRabbit {
-  constructor({ position = new THREE.Vector3(), heading = 0 } = {}) {
+  constructor({ position = new THREE.Vector3(), heading = 0, isBonus = false } = {}) {
     this.kind = 'rabbit';
     this.isBuck = false;
     this.isAlive = true;
     this.heading = heading;
+    this.isBonusRound = isBonus;
 
-    this.color = RABBIT_PALETTES[Math.floor(Math.random() * RABBIT_PALETTES.length)];
+    this.color = CRITTER_PALETTES[Math.floor(Math.random() * CRITTER_PALETTES.length)];
     this.latexMaterial = new THREE.MeshPhysicalMaterial({
       color: this.color,
       roughness: 0.12,
@@ -774,10 +883,9 @@ export class BalloonRabbit {
 
     this.hitboxes = [];
     this.phase = 'POP_UP'; // 'POP_UP' | 'PEEK_HOP' | 'DUCK_DOWN'
-    this.timer = 0.35;
-    this.peekDuration = 3.2 + Math.random() * 2.2;
+    this.timer = 0.28;
+    this.peekDuration = this.isBonusRound ? 1.6 : 3.0 + Math.random() * 2.0;
     this.hopTime = Math.random() * 6.0;
-    this.wasHopping = false;
 
     this.bodyGroup.position.y = -0.45;
     this.group.scale.setScalar(0.15);
@@ -786,7 +894,6 @@ export class BalloonRabbit {
   }
 
   _buildModel() {
-    // Plump oval balloon torso
     const torso = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.11, 0.14, 8, 12),
       this.latexMaterial
@@ -795,22 +902,18 @@ export class BalloonRabbit {
     torso.rotation.x = 0.25;
     this.bodyGroup.add(torso);
 
-    // Cotton puff tail
     const tail = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), this.latexMaterial);
     tail.position.set(0, 0.13, -0.14);
     this.bodyGroup.add(tail);
 
-    // Head
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), this.latexMaterial);
     head.position.set(0, 0.34, 0.06);
     this.bodyGroup.add(head);
 
-    // Pink pinch nose
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), this.noseMat);
     nose.position.set(0, 0.34, 0.155);
     this.bodyGroup.add(nose);
 
-    // Tall glossy balloon ears
     this.earsPivot = new THREE.Group();
     this.earsPivot.position.set(0, 0.42, 0.04);
     this.bodyGroup.add(this.earsPivot);
@@ -826,17 +929,16 @@ export class BalloonRabbit {
     rEar.rotation.z = -0.16;
     this.earsPivot.add(rEar);
 
-    // Generous hitbox for fast Quest pistol hits
     const hitSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(0.28, 8, 8),
+      new THREE.SphereGeometry(0.3, 8, 8),
       new THREE.MeshBasicMaterial({ visible: false })
     );
     hitSphere.position.set(0, 0.3, 0.04);
     this.bodyGroup.add(hitSphere);
     this.hitboxes.push({
       mesh: hitSphere,
-      radius: 0.28,
-      part: 'rabbit',
+      radius: 0.3,
+      part: 'body',
       animal: this,
     });
   }
@@ -844,8 +946,7 @@ export class BalloonRabbit {
   onShotFired(shotOrigin) {
     if (!this.isAlive || this.phase === 'DUCK_DOWN') return;
     if (this.group.position.distanceTo(shotOrigin) < 7.0) {
-      // Gets startled into hopping faster before ducking!
-      this.peekDuration = Math.min(this.peekDuration, 0.9);
+      this.peekDuration = Math.min(this.peekDuration, 0.8);
     }
   }
 
@@ -853,16 +954,17 @@ export class BalloonRabbit {
     if (!this.isAlive) return null;
     this.isAlive = false;
 
-    const isFar = this.group.position.z < -8.0;
-    const points = 75 + (isFar ? 50 : 0);
+    const points = this.isBonusRound ? 50 : 75;
     return {
+      isKilled: true,
       kind: 'rabbit',
       isBuck: false,
       points,
-      isBonus: isFar,
-      bonusText: isFar ? `+${points} LONG BUNNY!` : '+75 BUNNY POP!',
+      isBonus: false,
+      bonusText: this.isBonusRound ? '+50 BUNNY POP!' : '+75 BUNNY POP!',
       position: this.group.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
       color: this.color,
+      sound: 'pop',
     };
   }
 
@@ -872,8 +974,7 @@ export class BalloonRabbit {
 
     if (this.phase === 'POP_UP') {
       this.timer -= dt;
-      const p = 1.0 - Math.max(0, this.timer / 0.35);
-      // Slight overshoot bounce
+      const p = 1.0 - Math.max(0, this.timer / 0.28);
       const ease = Math.sin(p * Math.PI * 0.72) / Math.sin(Math.PI * 0.72);
       this.bodyGroup.position.y = THREE.MathUtils.lerp(-0.45, 0.0, ease);
       this.group.scale.setScalar(THREE.MathUtils.lerp(0.15, 1.0, Math.min(1, p * 1.2)));
@@ -884,27 +985,325 @@ export class BalloonRabbit {
       }
     } else if (this.phase === 'PEEK_HOP') {
       this.peekDuration -= dt;
-      // Cute side-to-side hop & ear wiggle
-      this.bodyGroup.position.y = Math.abs(Math.sin(this.hopTime * 4.5)) * 0.16;
-      this.earsPivot.rotation.x = Math.sin(this.hopTime * 9.0) * 0.18;
+      this.bodyGroup.position.y = Math.abs(Math.sin(this.hopTime * 5.0)) * 0.18;
+      this.earsPivot.rotation.x = Math.sin(this.hopTime * 10.0) * 0.2;
       this.group.position.x = THREE.MathUtils.clamp(
-        this.group.position.x + Math.sin(this.heading) * 0.7 * dt,
+        this.group.position.x + Math.sin(this.heading) * 0.9 * dt,
         FIELD_BOUNDS.minX + 0.3,
         FIELD_BOUNDS.maxX - 0.3
       );
 
       if (this.peekDuration <= 0) {
         this.phase = 'DUCK_DOWN';
-        this.timer = 0.28;
+        this.timer = 0.25;
       }
     } else if (this.phase === 'DUCK_DOWN') {
       this.timer -= dt;
-      const p = 1.0 - Math.max(0, this.timer / 0.28);
+      const p = 1.0 - Math.max(0, this.timer / 0.25);
       this.bodyGroup.position.y = THREE.MathUtils.lerp(0.0, -0.48, p);
       this.group.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.1, p));
       if (this.timer <= 0) {
         this.isAlive = false;
       }
+    }
+  }
+
+  destroy(scene) {
+    scene.remove(this.group);
+  }
+}
+
+/**
+ * Twisted Balloon Animal Dog (Party Balloon Classic)
+ * Fast hopping and trotting across clearing during Bonus Round. Dies in 1 hit for +50 pts!
+ */
+export class BalloonDog {
+  constructor({ position = new THREE.Vector3(), heading = 0 } = {}) {
+    this.kind = 'dog';
+    this.isBuck = false;
+    this.isAlive = true;
+    this.heading = heading;
+    this.speed = 2.4 + Math.random() * 0.8;
+    this.runTime = Math.random() * 5.0;
+    this.lifetime = 6.5 + Math.random() * 3.0;
+
+    this.color = CRITTER_PALETTES[Math.floor(Math.random() * CRITTER_PALETTES.length)];
+    this.latexMaterial = new THREE.MeshPhysicalMaterial({
+      color: this.color,
+      roughness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+
+    this.group = new THREE.Group();
+    this.group.position.copy(position);
+    this.group.rotation.y = heading;
+
+    this.bodyGroup = new THREE.Group();
+    this.group.add(this.bodyGroup);
+    this.bodyGroup.position.y = 0.35;
+
+    this.hitboxes = [];
+    this._buildModel();
+  }
+
+  _buildModel() {
+    // Torso balloon sausage
+    const torsoGeom = new THREE.CapsuleGeometry(0.08, 0.28, 8, 10);
+    torsoGeom.rotateX(Math.PI / 2);
+    const torso = new THREE.Mesh(torsoGeom, this.latexMaterial);
+    this.bodyGroup.add(torso);
+
+    // Front & Hind Leg loops
+    [-0.14, 0.14].forEach((zOff) => {
+      [-0.07, 0.07].forEach((xOff) => {
+        const legGeom = new THREE.CapsuleGeometry(0.032, 0.18, 6, 8);
+        const leg = new THREE.Mesh(legGeom, this.latexMaterial);
+        leg.position.set(xOff, -0.12, zOff);
+        this.bodyGroup.add(leg);
+      });
+    });
+
+    // Neck & Head (+Z)
+    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.14, 6, 8), this.latexMaterial);
+    neck.position.set(0, 0.12, 0.14);
+    neck.rotation.x = 0.45;
+    this.bodyGroup.add(neck);
+
+    const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.12, 6, 8), this.latexMaterial);
+    head.position.set(0, 0.22, 0.22);
+    head.rotation.x = Math.PI / 2;
+    this.bodyGroup.add(head);
+
+    // Cute balloon flop ears
+    [-0.06, 0.06].forEach((side) => {
+      const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.12, 6, 8), this.latexMaterial);
+      ear.position.set(side, 0.24, 0.18);
+      ear.rotation.set(-0.3, 0, side * 0.4);
+      this.bodyGroup.add(ear);
+    });
+
+    // Tail with pinch pompom (-Z)
+    const tailStalk = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.12, 6, 8), this.latexMaterial);
+    tailStalk.position.set(0, 0.1, -0.16);
+    tailStalk.rotation.x = -0.6;
+    this.bodyGroup.add(tailStalk);
+
+    const tailPompom = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), this.latexMaterial);
+    tailPompom.position.set(0, 0.18, -0.22);
+    this.bodyGroup.add(tailPompom);
+
+    // Generous hitbox for VR shooting
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 8, 8),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitSphere.position.set(0, 0.1, 0.05);
+    this.bodyGroup.add(hitSphere);
+
+    this.hitboxes.push({
+      mesh: hitSphere,
+      radius: 0.32,
+      part: 'body',
+      animal: this,
+    });
+  }
+
+  onShotFired() {}
+
+  pop() {
+    if (!this.isAlive) return null;
+    this.isAlive = false;
+
+    return {
+      isKilled: true,
+      kind: 'critter',
+      isBuck: false,
+      points: 50,
+      isBonus: false,
+      bonusText: '+50 BALLOON DOG!',
+      position: this.group.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
+      color: this.color,
+      sound: 'pop',
+    };
+  }
+
+  update(dt) {
+    if (!this.isAlive) return;
+    this.runTime += dt;
+    this.lifetime -= dt;
+
+    if (this.lifetime <= 0) {
+      this.isAlive = false;
+      return;
+    }
+
+    // Gallop forward nose-first (+sin(heading), +cos(heading))
+    this.group.position.x += Math.sin(this.heading) * this.speed * dt;
+    this.group.position.z += Math.cos(this.heading) * this.speed * dt;
+
+    // Bouncy trot bob
+    this.bodyGroup.position.y = 0.35 + Math.abs(Math.sin(this.runTime * 8.0)) * 0.14;
+    this.bodyGroup.rotation.z = Math.sin(this.runTime * 8.0) * 0.12;
+
+    // Bounce off clearing walls
+    if (
+      this.group.position.x < FIELD_BOUNDS.minX ||
+      this.group.position.x > FIELD_BOUNDS.maxX ||
+      this.group.position.z < FIELD_BOUNDS.minZ ||
+      this.group.position.z > FIELD_BOUNDS.maxZ
+    ) {
+      this.heading += Math.PI * 0.65 + (Math.random() - 0.5) * 0.5;
+      this.group.rotation.y = this.heading;
+      this.group.position.x = THREE.MathUtils.clamp(this.group.position.x, FIELD_BOUNDS.minX, FIELD_BOUNDS.maxX);
+      this.group.position.z = THREE.MathUtils.clamp(this.group.position.z, FIELD_BOUNDS.minZ, FIELD_BOUNDS.maxZ);
+    }
+  }
+
+  destroy(scene) {
+    scene.remove(this.group);
+  }
+}
+
+/**
+ * Twisted Balloon Duck (Bright Party Critter)
+ * Waddle-bounces across clearing during Bonus Round. Dies in 1 hit for +50 pts!
+ */
+export class BalloonDuck {
+  constructor({ position = new THREE.Vector3(), heading = 0 } = {}) {
+    this.kind = 'duck';
+    this.isBuck = false;
+    this.isAlive = true;
+    this.heading = heading;
+    this.speed = 2.1 + Math.random() * 0.6;
+    this.waddleTime = Math.random() * 5.0;
+    this.lifetime = 6.5 + Math.random() * 3.0;
+
+    this.color = Math.random() < 0.6 ? 0xfacc15 : CRITTER_PALETTES[Math.floor(Math.random() * CRITTER_PALETTES.length)];
+    this.latexMaterial = new THREE.MeshPhysicalMaterial({
+      color: this.color,
+      roughness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    this.beakMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf97316,
+      roughness: 0.15,
+      clearcoat: 0.9,
+    });
+
+    this.group = new THREE.Group();
+    this.group.position.copy(position);
+    this.group.rotation.y = heading;
+
+    this.bodyGroup = new THREE.Group();
+    this.group.add(this.bodyGroup);
+    this.bodyGroup.position.y = 0.32;
+
+    this.hitboxes = [];
+    this._buildModel();
+  }
+
+  _buildModel() {
+    // Plump duck body balloon
+    const bodyGeom = new THREE.SphereGeometry(0.14, 10, 10);
+    bodyGeom.scale(1.0, 0.9, 1.3);
+    const body = new THREE.Mesh(bodyGeom, this.latexMaterial);
+    this.bodyGroup.add(body);
+
+    // Upturned tail feather pinch (-Z)
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 8), this.latexMaterial);
+    tail.position.set(0, 0.08, -0.16);
+    tail.rotation.x = -Math.PI * 0.75;
+    this.bodyGroup.add(tail);
+
+    // Arched neck & round head (+Z)
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), this.latexMaterial);
+    head.position.set(0, 0.18, 0.14);
+    this.bodyGroup.add(head);
+
+    // Orange bill
+    const billGeom = new THREE.ConeGeometry(0.05, 0.12, 8);
+    billGeom.scale(1.2, 0.45, 1.0);
+    const bill = new THREE.Mesh(billGeom, this.beakMat);
+    bill.position.set(0, 0.16, 0.26);
+    bill.rotation.x = Math.PI / 2;
+    this.bodyGroup.add(bill);
+
+    // Side wings
+    [-0.13, 0.13].forEach((side) => {
+      const wingGeom = new THREE.SphereGeometry(0.07, 8, 8);
+      wingGeom.scale(0.3, 0.8, 1.2);
+      const wing = new THREE.Mesh(wingGeom, this.latexMaterial);
+      wing.position.set(side, 0.02, 0);
+      wing.rotation.z = side * 0.2;
+      this.bodyGroup.add(wing);
+    });
+
+    // Generous hitbox
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 8, 8),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitSphere.position.set(0, 0.1, 0.05);
+    this.bodyGroup.add(hitSphere);
+
+    this.hitboxes.push({
+      mesh: hitSphere,
+      radius: 0.3,
+      part: 'body',
+      animal: this,
+    });
+  }
+
+  onShotFired() {}
+
+  pop() {
+    if (!this.isAlive) return null;
+    this.isAlive = false;
+
+    return {
+      isKilled: true,
+      kind: 'critter',
+      isBuck: false,
+      points: 50,
+      isBonus: false,
+      bonusText: '+50 BALLOON DUCK!',
+      position: this.group.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
+      color: this.color,
+      sound: 'pop',
+    };
+  }
+
+  update(dt) {
+    if (!this.isAlive) return;
+    this.waddleTime += dt;
+    this.lifetime -= dt;
+
+    if (this.lifetime <= 0) {
+      this.isAlive = false;
+      return;
+    }
+
+    // Waddle forward nose-first
+    this.group.position.x += Math.sin(this.heading) * this.speed * dt;
+    this.group.position.z += Math.cos(this.heading) * this.speed * dt;
+
+    // Waddling roll and hop
+    this.bodyGroup.position.y = 0.32 + Math.abs(Math.sin(this.waddleTime * 7.0)) * 0.12;
+    this.bodyGroup.rotation.z = Math.sin(this.waddleTime * 7.0) * 0.25;
+
+    // Turn at boundaries
+    if (
+      this.group.position.x < FIELD_BOUNDS.minX ||
+      this.group.position.x > FIELD_BOUNDS.maxX ||
+      this.group.position.z < FIELD_BOUNDS.minZ ||
+      this.group.position.z > FIELD_BOUNDS.maxZ
+    ) {
+      this.heading += Math.PI * 0.7 + (Math.random() - 0.5) * 0.4;
+      this.group.rotation.y = this.heading;
+      this.group.position.x = THREE.MathUtils.clamp(this.group.position.x, FIELD_BOUNDS.minX, FIELD_BOUNDS.maxX);
+      this.group.position.z = THREE.MathUtils.clamp(this.group.position.z, FIELD_BOUNDS.minZ, FIELD_BOUNDS.maxZ);
     }
   }
 

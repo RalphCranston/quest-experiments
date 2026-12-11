@@ -385,6 +385,286 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.65);
   }
+
+  // --- Looping Procedural Woodland Ambience ---
+  startWoodlandAmbience() {
+    this.ensureContext();
+    if (!this.ctx || this.isAmbienceRunning) return;
+    this.isAmbienceRunning = true;
+
+    // 1. Soft wind through pine trees (gentle filtered noise breeze)
+    const windSource = this.ctx.createBufferSource();
+    windSource.buffer = this.noiseBuffer;
+    windSource.loop = true;
+
+    const windFilter = this.ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.setValueAtTime(380, this.ctx.currentTime);
+    windFilter.Q.setValueAtTime(1.5, this.ctx.currentTime);
+
+    // Slow LFO for rustling wind swells
+    const windLFO = this.ctx.createOscillator();
+    windLFO.frequency.setValueAtTime(0.12, this.ctx.currentTime);
+    const windLFOGain = this.ctx.createGain();
+    windLFOGain.gain.setValueAtTime(160, this.ctx.currentTime);
+    windLFO.connect(windLFOGain);
+    windLFOGain.connect(windFilter.frequency);
+
+    const windGain = this.ctx.createGain();
+    windGain.gain.setValueAtTime(0.065, this.ctx.currentTime);
+
+    windSource.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(this.masterGain);
+
+    windLFO.start();
+    windSource.start();
+
+    // 2. Intermittent subtle distant bird chirps
+    const scheduleNextBird = () => {
+      if (!this.isAmbienceRunning || !this.ctx) return;
+      const delay = 4.5 + Math.random() * 5.5;
+      setTimeout(() => {
+        if (!this.isAmbienceRunning || !this.ctx) return;
+        this._playDistantBirdChirp();
+        scheduleNextBird();
+      }, delay * 1000);
+    };
+    scheduleNextBird();
+  }
+
+  _playDistantBirdChirp() {
+    if (!this.ctx || this.ctx.state === 'suspended') return;
+    const now = this.ctx.currentTime;
+    const baseFreq = 2600 + Math.random() * 1200;
+    const chirpCount = 1 + Math.floor(Math.random() * 3);
+
+    for (let c = 0; c < chirpCount; c++) {
+      const t = now + c * 0.12;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq + 600, t + 0.04);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq - 200, t + 0.08);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.025, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(t);
+      osc.stop(t + 0.09);
+    }
+  }
+
+  // --- Wounded Buck Air Hiss + Squeak ---
+  playWoundHiss() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const duration = 0.38;
+
+    // Rushing escaping air hiss
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const noiseFilter = this.ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(1900, now);
+    noiseFilter.frequency.exponentialRampToValueAtTime(650, now + duration);
+    noiseFilter.Q.setValueAtTime(2.2, now);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.42, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(this.masterGain);
+
+    noise.start(now);
+    noise.stop(now + duration);
+
+    // High rubber pinch squeak
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(2100, now);
+    osc.frequency.linearRampToValueAtTime(1300, now + 0.12);
+
+    const oscFilter = this.ctx.createBiquadFilter();
+    oscFilter.type = 'lowpass';
+    oscFilter.frequency.setValueAtTime(2800, now);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.18, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    osc.connect(oscFilter);
+    oscFilter.connect(oscGain);
+    oscGain.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  // --- Deep Bear Roar / Growl ---
+  playBearRoar() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const duration = 1.35;
+
+    // Low guttural detuned sawtooth oscillators
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc2.type = 'sawtooth';
+
+    osc1.frequency.setValueAtTime(75, now);
+    osc1.frequency.linearRampToValueAtTime(95, now + 0.35);
+    osc1.frequency.exponentialRampToValueAtTime(42, now + duration);
+
+    osc2.frequency.setValueAtTime(71, now);
+    osc2.frequency.linearRampToValueAtTime(90, now + 0.35);
+    osc2.frequency.exponentialRampToValueAtTime(39, now + duration);
+
+    // Guttural flutter LFO
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.setValueAtTime(26, now);
+    lfo.frequency.linearRampToValueAtTime(16, now + duration);
+
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.setValueAtTime(30, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc1.frequency);
+    lfoGain.connect(osc2.frequency);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.linearRampToValueAtTime(750, now + 0.3);
+    filter.frequency.exponentialRampToValueAtTime(180, now + duration);
+    filter.Q.setValueAtTime(3.8, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.7, now + 0.1);
+    gain.gain.setValueAtTime(0.65, now + duration - 0.3);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    lfo.start(now);
+    osc1.start(now);
+    osc2.start(now);
+    lfo.stop(now + duration);
+    osc1.stop(now + duration);
+    osc2.stop(now + duration);
+
+    // Rumbles and breath noise
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const noiseFilter = this.ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(280, now);
+    noiseFilter.Q.setValueAtTime(1.8, now);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.28, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.9);
+
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(this.masterGain);
+
+    noise.start(now);
+    noise.stop(now + duration);
+  }
+
+  // --- Heavy Bear Attack Swipe / Maul ---
+  playBearAttack() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Violent swipe rush
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const noiseFilter = this.ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(1400, now);
+    noiseFilter.frequency.exponentialRampToValueAtTime(160, now + 0.45);
+    noiseFilter.Q.setValueAtTime(2.0, now);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.9, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(this.masterGain);
+
+    noise.start(now);
+    noise.stop(now + 0.52);
+
+    // 2. Heavy thud / crash impact
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(160, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.55);
+
+    const subFilter = this.ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(320, now);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(1.0, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+    sub.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(this.masterGain);
+
+    sub.start(now);
+    sub.stop(now + 0.58);
+  }
+
+  // --- Subtle Deer Snort (when startled) ---
+  playDeerSnort() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    for (let p = 0; p < 2; p++) {
+      const t = now + p * 0.08;
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1050 + p * 150, t);
+      filter.Q.setValueAtTime(3.2, t);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.18, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      noise.start(t);
+      noise.stop(t + 0.065);
+    }
+  }
 }
 
 export const sound = new SoundEngine();
