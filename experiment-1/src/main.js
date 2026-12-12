@@ -445,6 +445,13 @@ function startMatch() {
   if (!network.isHost) return;
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
+  clearAllAnimals();
+  for (let i = 0; i < TARGET_DEER_COUNT; i++) {
+    spawnDeer(false);
+  }
+  for (let i = 0; i < TARGET_RABBIT_COUNT; i++) {
+    spawnRabbit(false);
+  }
   startRound(1);
 }
 
@@ -571,6 +578,10 @@ function executeFx(fx) {
     particles.spawnAirLeakPuff(point, fx.color || 0xffffff);
     particles.spawnScorePopup(point, fx.text, fx.textColor || '#f97316');
     scoreboard.setData({
+      scores: playerScores,
+      allPops: playerPops,
+      score: playerScores[network.playerId] || 0,
+      pops: playerPops[network.playerId] || 0,
       statusText: fx.text,
       statusColor: fx.textColor || '#f97316',
     });
@@ -624,7 +635,14 @@ function handleAuthoritativeShot(shot) {
     return;
   }
 
-  if (shot.targetId) {
+  const isActiveCombat =
+    gameState === 'ROUND_1' ||
+    gameState === 'ROUND_2' ||
+    gameState === 'ROUND_3' ||
+    gameState === 'BEAR_ATTACK' ||
+    gameState === 'BONUS_ROUND';
+
+  if (shot.targetId && isActiveCombat) {
     const targetAnimal = animals.find((a) => a.networkId === shot.targetId && a.isAlive);
     if (targetAnimal) {
       const popData = targetAnimal.pop(shot.part || 'body');
@@ -632,7 +650,7 @@ function handleAuthoritativeShot(shot) {
         const shooterId = shot.playerId;
         const curScore = playerScores[shooterId] || 0;
         playerScores[shooterId] = Math.max(-9999, curScore + popData.points);
-        if (popData.points > 0) {
+        if (popData.isKilled && popData.points > 0) {
           playerPops[shooterId] = (playerPops[shooterId] || 0) + 1;
         }
 
@@ -835,6 +853,9 @@ function applyHostSnapshot(data) {
       if (!a.targetPos) a.targetPos = new THREE.Vector3();
       a.targetPos.set(e.x, e.y, e.z);
       a.targetHeading = e.heading;
+      a.isAlive = true;
+      if (e.state) a.state = e.state;
+      if (e.scale) a.group.scale.setScalar(e.scale);
       if (e.kind === 'bear' && a.setHp) {
         a.setHp(e.hp, e.maxHp);
       }
