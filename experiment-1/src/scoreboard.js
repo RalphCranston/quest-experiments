@@ -8,6 +8,7 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
 }
 
 // 3D Canvas Scoreboard and Shootable Next-Round Balloon Target
+// Supports Solo play and 3-Player side-by-side multiplayer (P1 Gold, P2 Cyan, P3 Pink)
 
 export class Scoreboard {
   constructor(scene) {
@@ -48,6 +49,14 @@ export class Scoreboard {
     this.timeLeft = 45;
     this.statusText = 'SHOOT TARGET TO START (ROUND 1/3)!';
     this.statusColor = '#fbbf24';
+
+    // Multiplayer State
+    this.isMultiplayer = false;
+    this.localPlayerId = 1;
+    this.activePlayers = [1];
+    this.roomCode = null;
+    this.playerScores = { 1: 0, 2: 0, 3: 0 };
+    this.playerPops = { 1: 0, 2: 0, 3: 0 };
 
     this.lastRenderTime = 0;
     this.needsRedraw = true;
@@ -181,8 +190,46 @@ export class Scoreboard {
     return this.targetGroup.visible;
   }
 
-  setData({ round, score, pops, timeLeft, statusText, statusColor = '#fbbf24' }) {
+  setData({
+    round,
+    score,
+    pops,
+    timeLeft,
+    statusText,
+    statusColor = '#fbbf24',
+    isMultiplayer,
+    localPlayerId,
+    activePlayers,
+    roomCode,
+    scores,
+    allPops,
+  }) {
     let changed = false;
+
+    if (isMultiplayer !== undefined && isMultiplayer !== this.isMultiplayer) {
+      this.isMultiplayer = isMultiplayer;
+      changed = true;
+    }
+    if (localPlayerId !== undefined && localPlayerId !== this.localPlayerId) {
+      this.localPlayerId = localPlayerId;
+      changed = true;
+    }
+    if (activePlayers !== undefined) {
+      this.activePlayers = [...activePlayers];
+      changed = true;
+    }
+    if (roomCode !== undefined && roomCode !== this.roomCode) {
+      this.roomCode = roomCode;
+      changed = true;
+    }
+    if (scores !== undefined) {
+      this.playerScores = { ...this.playerScores, ...scores };
+      changed = true;
+    }
+    if (allPops !== undefined) {
+      this.playerPops = { ...this.playerPops, ...allPops };
+      changed = true;
+    }
 
     if (round !== undefined && round !== this.round) {
       this.round = round;
@@ -242,19 +289,44 @@ export class Scoreboard {
     ctx.textBaseline = 'middle';
     ctx.fillText('🎪  BALLOON BUCK GALLERY  🎪', w / 2, 52);
 
-    // Sub-header Row: ROUND, POPS & HIGH SCORE
-    ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    // Sub-header Row: ROUND / ROOM CODE / HIGH SCORE
+    ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#94a3b8';
-    const roundLabel =
-      typeof this.round === 'string'
-        ? this.round
-        : `ROUND: ${this.round}/3`;
-    ctx.fillText(`${roundLabel}   |   POPS: ${this.pops}`, 48, 124);
+    const roundLabel = typeof this.round === 'string' ? this.round : `ROUND: ${this.round}/3`;
+    ctx.fillText(roundLabel, 48, 124);
+
+    // Center Timer Badge in Sub-header (only when in multiplayer)
+    if (this.isMultiplayer) {
+      const seconds = Math.max(0, Math.ceil(this.timeLeft));
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      const timeStr = `⏱️ ${mins}:${secs.toString().padStart(2, '0')}`;
+
+      ctx.textAlign = 'center';
+      if (seconds <= 10 && seconds > 0) {
+        const flash = Math.sin(Date.now() * 0.012) > 0;
+        ctx.fillStyle = flash ? '#ef4444' : '#ffffff';
+      } else if (seconds === 0) {
+        ctx.fillStyle = '#ef4444';
+      } else {
+        ctx.fillStyle = '#4ade80';
+      }
+      ctx.fillText(timeStr, w / 2, 124);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(`POPS: ${this.pops}`, w / 2, 124);
+    }
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillText(`HIGH SCORE: ${this.highScore}`, w - 48, 124);
+    if (this.roomCode) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText(`ROOM CODE: ${this.roomCode}`, w - 48, 124);
+    } else {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillText(`HIGH SCORE: ${this.highScore}`, w - 48, 124);
+    }
 
     // Divider
     ctx.strokeStyle = '#334155';
@@ -264,7 +336,32 @@ export class Scoreboard {
     ctx.lineTo(w - 48, 144);
     ctx.stroke();
 
-    // Central Main Display: SCORE & TIME
+    // Central Main Display: Solo Mode OR 3-Player Side-by-Side Mode
+    if (!this.isMultiplayer) {
+      this._renderSoloMainDisplay(ctx, w);
+    } else {
+      this._renderMultiplayerMainDisplay(ctx, w);
+    }
+
+    // Bottom Status Banner Box
+    ctx.fillStyle = '#0f172a';
+    ctx.roundRect(48, 368, w - 96, 108, 16);
+    ctx.fill();
+    ctx.strokeStyle = this.statusColor;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.font = '900 36px "Impact", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = this.statusColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(this.statusText, w / 2, 422);
+
+    this.texture.needsUpdate = true;
+    this.needsRedraw = false;
+  }
+
+  _renderSoloMainDisplay(ctx, w) {
     // 1. Left Box: SCORE
     ctx.fillStyle = '#1e293b';
     ctx.roundRect(48, 164, 430, 180, 16);
@@ -275,7 +372,6 @@ export class Scoreboard {
     ctx.textAlign = 'center';
     ctx.fillText('SCORE', 263, 202);
 
-    // Big score digits: formats negative or positive score cleanly
     let scoreStr = '';
     if (this.score < 0) {
       scoreStr = `-${Math.abs(this.score).toString().padStart(3, '0')}`;
@@ -296,7 +392,6 @@ export class Scoreboard {
     ctx.textAlign = 'center';
     ctx.fillText('TIME LEFT', 761, 202);
 
-    // Time text: 0:45 (flashing red under 10s)
     const seconds = Math.max(0, Math.ceil(this.timeLeft));
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -304,7 +399,6 @@ export class Scoreboard {
 
     ctx.font = '900 78px "Impact", -apple-system, sans-serif';
     if (seconds <= 10 && seconds > 0) {
-      // Flash red/white
       const flash = Math.sin(Date.now() * 0.012) > 0;
       ctx.fillStyle = flash ? '#ef4444' : '#ffffff';
     } else if (seconds === 0) {
@@ -313,23 +407,79 @@ export class Scoreboard {
       ctx.fillStyle = '#4ade80';
     }
     ctx.fillText(timeStr, 761, 280);
+  }
 
-    // Bottom Status Banner Box
-    ctx.fillStyle = '#0f172a';
-    ctx.roundRect(48, 368, w - 96, 108, 16);
-    ctx.fill();
-    ctx.strokeStyle = this.statusColor;
-    ctx.lineWidth = 4;
-    ctx.stroke();
+  _renderMultiplayerMainDisplay(ctx, w) {
+    // 3 side-by-side columns for P1 (Host Gold), P2 (Guest 1 Cyan), P3 (Guest 2 Coral/Pink)
+    const players = [
+      { id: 1, name: 'P1 [HOST]', color: '#fbbf24', border: '#f59e0b' },
+      { id: 2, name: 'P2 [GUEST 1]', color: '#38bdf8', border: '#0284c7' },
+      { id: 3, name: 'P3 [GUEST 2]', color: '#f472b6', border: '#db2777' },
+    ];
 
-    ctx.font = '900 36px "Impact", -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = this.statusColor;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(this.statusText, w / 2, 422);
+    // Find highest score among active connected players
+    let maxScore = -99999;
+    this.activePlayers.forEach((pid) => {
+      const s = this.playerScores[pid] || 0;
+      if (s > maxScore) maxScore = s;
+    });
 
-    this.texture.needsUpdate = true;
-    this.needsRedraw = false;
+    const colW = 294;
+    const gap = 22;
+    const startX = 48;
+    const boxY = 164;
+    const boxH = 180;
+
+    players.forEach((p, idx) => {
+      const x = startX + idx * (colW + gap);
+      const isConnected = this.activePlayers.includes(p.id);
+      const score = this.playerScores[p.id] || 0;
+      const pops = this.playerPops[p.id] || 0;
+      const isLeader = isConnected && score === maxScore && score > 0;
+
+      // Card Background
+      ctx.fillStyle = isConnected ? '#1e293b' : 'rgba(30, 41, 59, 0.45)';
+      ctx.roundRect(x, boxY, colW, boxH, 16);
+      ctx.fill();
+
+      // Border: Highlight current leader with glowing gold border
+      ctx.strokeStyle = isLeader ? '#fbbf24' : isConnected ? p.border : '#334155';
+      ctx.lineWidth = isLeader ? 5 : 2;
+      ctx.stroke();
+
+      // Leader Crown Badge
+      if (isLeader) {
+        ctx.font = '700 24px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText('👑', x + colW - 14, boxY + 28);
+      }
+
+      // Player Label
+      ctx.font = '800 20px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isConnected ? p.color : '#64748b';
+      const label = p.id === this.localPlayerId ? `${p.name} (YOU)` : p.name;
+      ctx.fillText(label, x + colW / 2, boxY + 28);
+
+      if (!isConnected) {
+        ctx.font = '700 24px -apple-system, sans-serif';
+        ctx.fillStyle = '#475569';
+        ctx.fillText('WAITING...', x + colW / 2, boxY + 104);
+        return;
+      }
+
+      // Score Digits
+      let scoreStr = score < 0 ? `-${Math.abs(score).toString().padStart(3, '0')}` : score.toString().padStart(4, '0');
+      ctx.font = '900 58px "Impact", -apple-system, sans-serif';
+      ctx.fillStyle = score < 0 ? '#ef4444' : p.color;
+      ctx.fillText(scoreStr, x + colW / 2, boxY + 102);
+
+      // Pops Subtitle
+      ctx.font = '700 20px -apple-system, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(`${pops} POPS`, x + colW / 2, boxY + 148);
+    });
   }
 
   update(dt) {

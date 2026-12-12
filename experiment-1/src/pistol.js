@@ -215,6 +215,16 @@ export class CorkPistol {
     this.scene.add(this.laserDot);
   }
 
+  // --- Set Player's Signature Laser Sight & Dot Color ---
+  setPlayerColor(colorHex) {
+    if (this.laserBeam && this.laserBeam.material) {
+      this.laserBeam.material.color.setHex(colorHex);
+    }
+    if (this.laserDot && this.laserDot.material) {
+      this.laserDot.material.color.setHex(colorHex);
+    }
+  }
+
   // --- Attach to WebXR Controller ---
   attachToController(controller) {
     this.mode = 'xr';
@@ -349,8 +359,12 @@ export class CorkPistol {
     return hitResult;
   }
 
-  _spawnTracer(start, end) {
-    const corkMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  spawnRemoteTracer(start, end, colorHex = 0xfef08a) {
+    this._spawnTracer(start, end, colorHex);
+  }
+
+  _spawnTracer(start, end, colorHex = 0xfef08a) {
+    const corkMat = new THREE.MeshBasicMaterial({ color: colorHex });
     const tracerGeom = new THREE.CapsuleGeometry(0.014, 0.07, 6, 8);
     tracerGeom.rotateX(Math.PI / 2);
 

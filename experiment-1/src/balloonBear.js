@@ -6,26 +6,40 @@ import { sound } from './audio.js';
  * Large, intimidating glossy dark-brown/black twisted-balloon grizzly bear
  * Heavy barrel torso, hunched shoulders, roaring snout with teeth/ears, thick articulated charging limbs.
  * Vital hitboxes ('head', 'heart') and body hitboxes.
- * Takes 5 body hits OR 2 head/heart hits to kill.
+ *
+ * Health Pool scales with player count:
+ * - 1 Player (Solo): maxHp = 12 (12 body hits or 5 vital head/heart hits)
+ * - 2 Players: maxHp = 18
+ * - 3 Players: maxHp = 24
+ *
+ * Vital hit = 2.5 damage, Body hit = 1.0 damage
+ * Floating 3D canvas health bar directly above bear's head
+ * Relentless lateral zig-zag weave galloping charge
+ * Enrage mode (< 50% HP): glowing red eyes, +25% speed increase, second roar
  */
 export class BalloonBear {
-  constructor({ position = new THREE.Vector3(0, 0, -14.5) } = {}) {
+  constructor({ position = new THREE.Vector3(0, 0, -14.5), playerCount = 1 } = {}) {
     this.kind = 'bear';
     this.isBuck = false;
     this.isAlive = true;
     this.hasReachedCounter = false;
 
-    // Health: 5.0 total health points
-    // Body hit = 1.0 damage (5 hits to kill)
-    // Head or Heart vital hit = 2.5 damage (2 hits to kill)
-    this.health = 5.0;
-    this.maxHealth = 5.0;
+    // Health: scales with player count (1: 12, 2: 18, 3: 24)
+    this.playerCount = Math.max(1, Math.min(3, playerCount));
+    this.maxHp = this.playerCount === 1 ? 12.0 : this.playerCount === 2 ? 18.0 : 24.0;
+    this.hp = this.maxHp;
+    this.health = this.hp;
+    this.maxHealth = this.maxHp;
 
     // Movement & Gallop
-    this.speed = 2.15; // m/s -> reaches counter in ~5.8s
+    this.baseSpeed = 2.45; // Relentless, fast charging speed
+    this.speed = this.baseSpeed;
     this.gallopCycle = 0;
     this.flinchTimer = 0;
     this.rearingProgress = 0;
+    this.baseX = position.x || 0;
+    this.weaveTime = Math.random() * Math.PI * 2;
+    this.isEnraged = false;
 
     // Materials
     this.darkBearMat = new THREE.MeshPhysicalMaterial({
@@ -72,6 +86,7 @@ export class BalloonBear {
     this.hitboxes = [];
 
     this._buildModel();
+    this._buildHealthBar();
   }
 
   _buildModel() {
@@ -163,6 +178,15 @@ export class BalloonBear {
       this.headGroup.add(ear);
     });
 
+    // Eyes: initial dark latex, fiercely glow red when enraged
+    this.eyeMat = new THREE.MeshBasicMaterial({ color: 0x18110c });
+    this.eyeGlowLight = null;
+    [-0.12, 0.12].forEach((xOff) => {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), this.eyeMat);
+      eye.position.set(xOff, 0.12, 0.22);
+      this.headGroup.add(eye);
+    });
+
     // VITAL HITBOX: HEAD (Generous and crisp to aim for in VR)
     this._addHitbox(this.headGroup, 0.32, 'head', new THREE.Vector3(0, 0.05, 0.22));
 
@@ -173,6 +197,139 @@ export class BalloonBear {
       LH: this._createBearLimb(-0.28, -0.36, false),
       RH: this._createBearLimb(0.28, -0.36, false),
     };
+  }
+
+  _buildHealthBar() {
+    this.healthBarGroup = new THREE.Group();
+    // Position floating above bear head
+    this.healthBarGroup.position.set(0, this.standHeight + 1.15, 0.25);
+    this.group.add(this.healthBarGroup);
+
+    if (typeof document === 'undefined') return;
+
+    this.hpCanvas = document.createElement('canvas');
+    this.hpCanvas.width = 512;
+    this.hpCanvas.height = 128;
+    this.hpCtx = this.hpCanvas.getContext('2d');
+
+    this.hpTexture = new THREE.CanvasTexture(this.hpCanvas);
+    this.hpTexture.minFilter = THREE.LinearFilter;
+    this.hpTexture.magFilter = THREE.LinearFilter;
+
+    const barPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.24),
+      new THREE.MeshBasicMaterial({
+        map: this.hpTexture,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.healthBarGroup.add(barPlane);
+
+    this._updateHealthBar();
+  }
+
+  _updateHealthBar() {
+    if (!this.hpCtx) return;
+    const ctx = this.hpCtx;
+    const w = 512;
+    const h = 128;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Background plate
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    if (ctx.roundRect) {
+      ctx.roundRect(8, 8, w - 16, h - 16, 18);
+    } else {
+      ctx.rect(8, 8, w - 16, h - 16);
+    }
+    ctx.fill();
+
+    // Border: gold normally, pulsing scarlet if enraged
+    ctx.strokeStyle = this.isEnraged ? '#ef4444' : '#f59e0b';
+    ctx.lineWidth = this.isEnraged ? 6 : 4;
+    ctx.stroke();
+
+    // Header label
+    ctx.font = '900 28px "Impact", -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = this.isEnraged ? '#ef4444' : '#fef08a';
+    ctx.fillText(this.isEnraged ? '🔥 ENRAGED GRIZZLY' : '🎪 BOSS GRIZZLY', 24, 20);
+
+    // HP numbers
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffffff';
+    const hpCur = Math.max(0, Math.ceil(this.hp));
+    ctx.fillText(`${hpCur} / ${this.maxHp} HP`, w - 24, 20);
+
+    // HP Bar background slot
+    const barX = 24;
+    const barY = 64;
+    const barW = w - 48;
+    const barH = 38;
+
+    ctx.fillStyle = '#1e293b';
+    if (ctx.roundRect) {
+      ctx.roundRect(barX, barY, barW, barH, 10);
+    } else {
+      ctx.rect(barX, barY, barW, barH);
+    }
+    ctx.fill();
+
+    // HP Bar Fill
+    const pct = Math.max(0, Math.min(1, this.hp / this.maxHp));
+    const fillW = Math.max(0, (barW - 6) * pct);
+
+    if (fillW > 0) {
+      const grad = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
+      if (this.isEnraged || pct <= 0.35) {
+        grad.addColorStop(0, '#ef4444');
+        grad.addColorStop(1, '#f97316');
+      } else if (pct <= 0.6) {
+        grad.addColorStop(0, '#f59e0b');
+        grad.addColorStop(1, '#fde047');
+      } else {
+        grad.addColorStop(0, '#10b981');
+        grad.addColorStop(1, '#34d399');
+      }
+
+      ctx.fillStyle = grad;
+      if (ctx.roundRect) {
+        ctx.roundRect(barX + 3, barY + 3, fillW, barH - 6, 8);
+      } else {
+        ctx.rect(barX + 3, barY + 3, fillW, barH - 6);
+      }
+      ctx.fill();
+    }
+
+    this.hpTexture.needsUpdate = true;
+  }
+
+  setPlayerCount(count) {
+    this.playerCount = Math.max(1, Math.min(3, count));
+    this.maxHp = this.playerCount === 1 ? 12.0 : this.playerCount === 2 ? 18.0 : 24.0;
+    this.hp = this.maxHp;
+    this.health = this.hp;
+    this.maxHealth = this.maxHp;
+    this._updateHealthBar();
+  }
+
+  setHp(hp, maxHp) {
+    if (maxHp !== undefined) {
+      this.maxHp = maxHp;
+      this.maxHealth = maxHp;
+    }
+    this.hp = Math.max(0, hp);
+    this.health = this.hp;
+    if (this.hp <= this.maxHp * 0.5 && !this.isEnraged) {
+      this.isEnraged = true;
+      this.speed = this.baseSpeed * 1.25;
+      if (this.eyeMat) this.eyeMat.color.setHex(0xff1111);
+    }
+    this._updateHealthBar();
   }
 
   _createBearLimb(xOffset, zOffset, isFront) {
@@ -241,32 +398,53 @@ export class BalloonBear {
 
   /**
    * Hit resolution on Bear:
-   * - Takes 5 body hits (1 pt damage each) OR 2 head/heart hits (2.5 pts damage each).
-   * - Lethal hit pops bear for +500 points!
-   * - Non-lethal hits flinch the bear, spawn rubber puff, and display hit status.
+   * - Solo: 12 HP (12 body hits or 5 vital head/heart hits)
+   * - 2P: 18 HP | 3P: 24 HP
+   * - Vital hit (head or heart) = 2.5 damage
+   * - Body hit = 1.0 damage
+   * - Points: 25 per non-fatal hit, 500 on killing blow
+   * - Returns: { kind: 'bear', isFatal, isVital, damage, hp, maxHp, points, bonusText, color, position, isKilled, isWounded, sound }
    */
   pop(part = 'body') {
     if (!this.isAlive) return null;
 
     const isVital = part === 'head' || part === 'heart';
     const damage = isVital ? 2.5 : 1.0;
-    this.health -= damage;
+    this.hp = Math.max(0, this.hp - damage);
+    this.health = this.hp;
 
-    // Trigger flinch animation
-    this.flinchTimer = 0.32;
-    sound.playBearRoar();
+    // Trigger brief, punchy flinch without stalling too long
+    this.flinchTimer = 0.14;
 
-    // Subtle flinch recoil & scale wobble
-    this.torsoGroup.position.z -= 0.12;
+    // Check enrage mode below 50% HP
+    if (this.hp <= this.maxHp * 0.5 && !this.isEnraged) {
+      this.isEnraged = true;
+      this.speed = this.baseSpeed * 1.25;
+      if (this.eyeMat) this.eyeMat.color.setHex(0xff1111);
+      sound.playBearRoar();
+    } else {
+      sound.playBearRoar();
+    }
 
-    if (this.health <= 0.01) {
+    // Subtle flinch recoil
+    this.torsoGroup.position.z -= 0.08;
+
+    this._updateHealthBar();
+
+    const isFatal = this.hp <= 0.01;
+    if (isFatal) {
       // BEAR SLAIN!
       this.isAlive = false;
+      if (this.healthBarGroup) this.healthBarGroup.visible = false;
       return {
+        kind: 'bear',
+        isFatal: true,
         isKilled: true,
         isWounded: false,
-        kind: 'bear',
-        isBuck: false,
+        isVital,
+        damage,
+        hp: 0,
+        maxHp: this.maxHp,
         points: 500,
         isBonus: true,
         bonusText: 'BEAR SLAIN! +500',
@@ -277,15 +455,21 @@ export class BalloonBear {
     }
 
     // Wounded hit (flinch)
-    const hpLeft = Math.max(1, Math.ceil(this.health));
-    const bonusText = isVital ? 'BEAR VITAL HIT!' : `BEAR HIT! (${hpLeft}/5 HP)`;
+    const hpLeft = Math.max(1, Math.ceil(this.hp));
+    const bonusText = isVital
+      ? `BEAR VITAL HIT! -2.5 HP (+25)`
+      : `BEAR HIT! (${hpLeft}/${this.maxHp} HP) (+25)`;
 
     return {
+      kind: 'bear',
+      isFatal: false,
       isKilled: false,
       isWounded: true,
-      kind: 'bear',
-      isBuck: false,
-      points: 0,
+      isVital,
+      damage,
+      hp: this.hp,
+      maxHp: this.maxHp,
+      points: 25,
       isBonus: false,
       bonusText,
       position: this.group.position.clone().add(new THREE.Vector3(0, this.standHeight + 0.2, 0)),
@@ -313,22 +497,26 @@ export class BalloonBear {
       return;
     }
 
-    // 2. Flinch handling
+    // 2. Flinch handling: brief stagger without stalling it
     if (this.flinchTimer > 0) {
       this.flinchTimer -= dt;
       // Stagger wobble
       this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.08;
       this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.06;
-      // Slower forward speed while flinching
-      this.group.position.z += this.speed * 0.25 * dt;
+      // Slower forward speed while flinching, but still advancing!
+      this.group.position.z += this.speed * 0.7 * dt;
       return;
     }
 
-    // 3. Heavy Galloping Stride toward Player Counter (along +Z)
-    this.torsoGroup.rotation.z = 0;
+    // 3. Heavy Galloping Stride toward Player Counter (along +Z) with lateral weave
+    this.weaveTime += dt;
+    const weaveOffset = Math.sin(this.weaveTime * 2.2) * 0.85;
+    this.group.position.x = this.baseX + weaveOffset;
+    this.torsoGroup.rotation.z = Math.sin(this.weaveTime * 2.2) * 0.12;
+
     this.group.position.z += this.speed * dt;
 
-    const gallopFreq = 2.2;
+    const gallopFreq = this.isEnraged ? 2.75 : 2.2;
     this.gallopCycle = (this.gallopCycle + dt * gallopFreq) % 1.0;
 
     // Bounding leap bob

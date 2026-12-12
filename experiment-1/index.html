@@ -25,13 +25,14 @@
         display: flex;
         flex-direction: column;
         gap: 12px;
-        max-width: 360px;
+        width: 380px;
+        max-width: calc(100vw - 32px);
         padding: 16px 18px;
         border-radius: 14px;
-        background: rgba(13, 17, 23, 0.82);
-        border: 1px solid rgba(245, 158, 11, 0.35);
-        backdrop-filter: blur(10px);
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+        background: rgba(13, 17, 23, 0.88);
+        border: 1px solid rgba(245, 158, 11, 0.4);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
       }
       .hud-title {
         display: flex;
@@ -43,8 +44,8 @@
         text-shadow: 0 2px 4px rgba(0,0,0,0.5);
       }
       .instructions {
-        font-size: 12px;
-        line-height: 1.5;
+        font-size: 11.5px;
+        line-height: 1.45;
         color: #cbd5e1;
         background: rgba(15, 23, 42, 0.6);
         padding: 8px 10px;
@@ -52,9 +53,115 @@
         border-left: 3px solid #f59e0b;
       }
       .instructions b { color: #fef08a; }
+
+      /* Multiplayer Lobby Controls */
+      .mp-section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        background: rgba(15, 23, 42, 0.7);
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(51, 65, 85, 0.6);
+      }
+      .mp-title {
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: #94a3b8;
+      }
+      .mp-mode-row {
+        display: flex;
+        gap: 6px;
+      }
+      .mode-btn {
+        flex: 1;
+        padding: 8px 6px;
+        font-size: 12px;
+        font-weight: 700;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        background: #1e293b;
+        color: #cbd5e1;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .mode-btn.active {
+        background: #f59e0b;
+        color: #0f172a;
+        border-color: #fbbf24;
+        box-shadow: 0 0 10px rgba(245, 158, 11, 0.35);
+      }
+      .join-row {
+        display: flex;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .join-row input {
+        flex: 1;
+        padding: 8px 12px;
+        border-radius: 6px;
+        border: 1px solid #475569;
+        background: #0f172a;
+        color: #f8fafc;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        text-align: center;
+        outline: none;
+      }
+      .join-row input:focus {
+        border-color: #38bdf8;
+        box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+      }
+      .room-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: rgba(30, 41, 59, 0.7);
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        font-size: 12px;
+      }
+      .room-banner b {
+        color: #fbbf24;
+        font-size: 14px;
+        letter-spacing: 1px;
+      }
+      .lobby-slots {
+        display: flex;
+        gap: 6px;
+      }
+      .slot-badge {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 6px 4px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 700;
+        background: #1e293b;
+        border: 1px solid #334155;
+      }
+      .slot-badge .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #4ade80;
+      }
+      .slot-badge.p1 { border-color: rgba(251, 191, 36, 0.4); color: #fbbf24; }
+      .slot-badge.p2 { border-color: rgba(56, 189, 248, 0.4); color: #38bdf8; }
+      .slot-badge.p3 { border-color: rgba(244, 114, 182, 0.4); color: #f472b6; }
+      .slot-badge.waiting { opacity: 0.55; color: #94a3b8; }
+      .slot-badge.waiting .dot { background: #64748b; }
+
       .row { display: flex; flex-wrap: wrap; gap: 8px; }
       button {
-        padding: 9px 15px;
+        padding: 10px 16px;
         border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 8px;
         background: #334155;
@@ -112,12 +219,39 @@
     <div id="hud">
       <div class="hud-title">🎪 Balloon Buck Gallery</div>
       <div class="instructions">
-        • <b>3 Hunting Rounds (45s each):</b> Bucks +150 pts &nbsp;|&nbsp; <b>Does: -150 pts</b> (Watch for antlers!)<br />
-        • <b>Vital Zones:</b> Head or Heart = INSTANT KILL (+150)! Body/Antlers = 3 hits to down (+100).<br />
+        • <b>3 Hunting Rounds (45s each):</b> Bucks +150 pts &nbsp;|&nbsp; <b>Does: -150 pts</b><br />
+        • <b>Vital Zones:</b> Head/Heart = INSTANT KILL (+150)! Body = 3 hits to down.<br />
         • <b>Round 3 Boss:</b> Slay the charging BEAR before it reaches the counter (+500)!<br />
-        • <b>Survive the Bear:</b> 20s Bonus Balloon Critter Frenzy (+50 each)!<br />
-        • <b>Quest 3:</b> Aim cork pistol & pull Trigger. <b>Desktop:</b> Click to shoot!
+        • <b>3P Multiplayer:</b> Side-by-side on 3 Quest headsets! P1 Gold (Center), P2 Cyan (Left), P3 Pink (Right).<br />
+        • <b>Controls:</b> Aim cork pistol & pull Trigger. <b>Desktop:</b> Click to shoot!
       </div>
+
+      <!-- Quest 3 Multiplayer Lobby Controls -->
+      <div class="mp-section">
+        <div class="mp-title">Multiplayer Setup (3 Meta Quests)</div>
+        <div class="mp-mode-row">
+          <button id="btn-solo" class="mode-btn active">Solo</button>
+          <button id="btn-host" class="mode-btn">Host 3P Room</button>
+          <button id="btn-join" class="mode-btn">Join Room</button>
+        </div>
+
+        <div id="join-container" class="join-row" style="display: none;">
+          <input id="room-input" type="text" maxlength="4" placeholder="Code (e.g. 4821)" inputmode="numeric" pattern="[0-9]*" />
+          <button id="btn-connect" class="primary">Connect</button>
+        </div>
+
+        <div id="room-banner" class="room-banner" style="display: none;">
+          <span>ROOM CODE: <b id="room-code-val">----</b></span>
+          <span id="room-role" style="color: #94a3b8; font-size: 11px;"></span>
+        </div>
+
+        <div id="lobby-slots" class="lobby-slots">
+          <div class="slot-badge p1" id="slot-p1"><span class="dot"></span> P1 Ready</div>
+          <div class="slot-badge p2 waiting" id="slot-p2"><span class="dot"></span> P2 Open</div>
+          <div class="slot-badge p3 waiting" id="slot-p3"><span class="dot"></span> P3 Open</div>
+        </div>
+      </div>
+
       <div class="row">
         <button id="btn-ar" class="primary" disabled>Enter AR (Passthrough)</button>
         <button id="btn-vr" disabled>Enter VR</button>
