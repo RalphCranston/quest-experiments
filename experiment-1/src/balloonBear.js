@@ -39,6 +39,10 @@ export class BalloonBear {
     this.rearingProgress = 0;
     this.baseX = position.x || 0;
     this.weaveTime = Math.random() * Math.PI * 2;
+    this.jukeTimer = 0.8 + Math.random() * 0.5;
+    this.jukeTargetX = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 1.4);
+    this.dodgeVelX = 0;
+    this.dodgeDir = 1;
     this.isEnraged = false;
 
     // Materials: Fast glossy MeshPhongMaterial
@@ -434,8 +438,16 @@ export class BalloonBear {
       sound.playBearRoar();
     }
 
-    // Subtle flinch recoil
+    // Subtle flinch recoil + sharp hit-triggered lateral dodge juke
     this.torsoGroup.position.z -= 0.08;
+    this.dodgeDir = Math.random() < 0.5 ? -1 : 1;
+    this.dodgeVelX = this.dodgeDir * 3.8;
+    this.jukeTargetX = THREE.MathUtils.clamp(
+      this.group.position.x + this.dodgeDir * (1.8 + Math.random() * 1.4),
+      -3.2,
+      3.2
+    );
+    this.headGroup.rotation.x = 0.32;
 
     this._updateHealthBar();
 
@@ -505,32 +517,60 @@ export class BalloonBear {
       return;
     }
 
-    // 2. Flinch handling: brief stagger without stalling it
+    // 2. Flinch handling: brief stagger + sharp dodge while still advancing
     if (this.flinchTimer > 0) {
       this.flinchTimer -= dt;
-      // Stagger wobble
-      this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.08;
-      this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.06;
-      // Slower forward speed while flinching, but still advancing!
-      this.group.position.z += this.speed * 0.7 * dt;
+      this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.14;
+      this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.08;
+      this.group.position.x = THREE.MathUtils.clamp(
+        this.group.position.x + this.dodgeVelX * dt,
+        -3.4,
+        3.4
+      );
+      this.dodgeVelX *= Math.pow(0.08, dt);
+      this.group.position.z += this.speed * 0.75 * dt;
       return;
     }
 
-    // 3. Heavy Galloping Stride toward Player Counter (along +Z) with lateral weave
+    // 3. Dynamic Serpentine Jukes + Speed Surges + Heavy Bounding Leaps
     this.weaveTime += dt;
-    const weaveOffset = Math.sin(this.weaveTime * 2.2) * 0.85;
-    this.group.position.x = this.baseX + weaveOffset;
-    this.torsoGroup.rotation.z = Math.sin(this.weaveTime * 2.2) * 0.12;
+    this.jukeTimer -= dt;
+    if (this.jukeTimer <= 0) {
+      this.jukeTimer = this.isEnraged ? 0.65 + Math.random() * 0.45 : 0.95 + Math.random() * 0.55;
+      const side = this.group.position.x >= 0 ? -1 : 1;
+      this.jukeTargetX = side * (1.6 + Math.random() * 1.6);
+    }
 
-    this.group.position.z += this.speed * dt;
+    const prevX = this.group.position.x;
+    const jukeLerp = this.isEnraged ? 4.2 : 3.0;
+    const desiredX = THREE.MathUtils.clamp(
+      this.jukeTargetX + Math.sin(this.weaveTime * 3.1) * 0.65,
+      -3.4,
+      3.4
+    );
+    this.group.position.x = THREE.MathUtils.lerp(prevX, desiredX, Math.min(1, dt * jukeLerp));
+    if (Math.abs(this.dodgeVelX) > 0.05) {
+      this.group.position.x = THREE.MathUtils.clamp(
+        this.group.position.x + this.dodgeVelX * dt,
+        -3.4,
+        3.4
+      );
+      this.dodgeVelX *= Math.pow(0.08, dt);
+    }
+    const latVel = (this.group.position.x - prevX) / Math.max(dt, 0.001);
+    this.torsoGroup.rotation.z = THREE.MathUtils.clamp(-latVel * 0.06, -0.25, 0.25);
+    this.group.rotation.y = THREE.MathUtils.clamp(latVel * 0.08, -0.42, 0.42);
 
-    const gallopFreq = this.isEnraged ? 2.75 : 2.2;
+    const surgeSpeed = (this.isEnraged ? 1.25 : 1.0) * (2.65 + Math.sin(this.weaveTime * 3.4) * 0.55);
+    this.group.position.z += surgeSpeed * dt;
+
+    const gallopFreq = this.isEnraged ? 2.9 : 2.3;
     this.gallopCycle = (this.gallopCycle + dt * gallopFreq) % 1.0;
 
-    // Bounding leap bob
-    const leap = Math.sin(this.gallopCycle * Math.PI) * 0.16;
+    // Bounding leap arc (+0.42m vertical leap)
+    const leap = Math.sin(this.gallopCycle * Math.PI) * 0.42;
     this.torsoGroup.position.y = this.standHeight + leap;
-    this.torsoGroup.rotation.x = Math.sin(this.gallopCycle * Math.PI * 2.0) * 0.12;
+    this.torsoGroup.rotation.x = Math.sin(this.gallopCycle * Math.PI * 2.0) * 0.16;
 
     // Pumping limb cycle
     const phaseF = this.gallopCycle;
@@ -587,6 +627,10 @@ export class BalloonGorilla {
     this.rearingProgress = 0;
     this.baseX = position.x || 0;
     this.weaveTime = Math.random() * Math.PI * 2;
+    this.jukeTimer = 0.7 + Math.random() * 0.45;
+    this.jukeTargetX = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 1.4);
+    this.dodgeVelX = 0;
+    this.dodgeDir = 1;
     this.isEnraged = false;
 
     // Materials: Fast glossy MeshPhongMaterial
@@ -1049,6 +1093,14 @@ export class BalloonGorilla {
     }
 
     this.torsoGroup.position.z -= 0.08;
+    this.dodgeDir = Math.random() < 0.5 ? -1 : 1;
+    this.dodgeVelX = this.dodgeDir * 4.2;
+    this.jukeTargetX = THREE.MathUtils.clamp(
+      this.group.position.x + this.dodgeDir * (2.0 + Math.random() * 1.2),
+      -3.3,
+      3.3
+    );
+    this.headGroup.rotation.x = 0.32;
     this._updateHealthBar();
 
     const isFatal = this.hp <= 0.01;
@@ -1127,30 +1179,60 @@ export class BalloonGorilla {
       return;
     }
 
-    // 3. Flinch handling: brief stagger without stalling
+    // 3. Flinch handling: brief stagger + sharp lateral dodge while advancing
     if (this.flinchTimer > 0) {
       this.flinchTimer -= dt;
-      this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.08;
-      this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.06;
-      this.group.position.z += this.speed * 0.7 * dt;
+      this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.15;
+      this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.08;
+      this.group.position.x = THREE.MathUtils.clamp(
+        this.group.position.x + this.dodgeVelX * dt,
+        -3.5,
+        3.5
+      );
+      this.dodgeVelX *= Math.pow(0.08, dt);
+      this.group.position.z += this.speed * 0.78 * dt;
       return;
     }
 
-    // 4. Aggressive Knuckle-Running Zig-Zag Charge toward z = -2.1
+    // 4. Aggressive Diagonal Knuckle-Vaults & Erratic Jukes toward z = -2.1
     this.weaveTime += dt;
-    const weaveOffset = Math.sin(this.weaveTime * 2.4) * 0.85;
-    this.group.position.x = this.baseX + weaveOffset;
-    this.torsoGroup.rotation.z = Math.sin(this.weaveTime * 2.4) * 0.14;
+    this.jukeTimer -= dt;
+    if (this.jukeTimer <= 0) {
+      this.jukeTimer = this.isEnraged ? 0.55 + Math.random() * 0.4 : 0.8 + Math.random() * 0.5;
+      const side = this.group.position.x >= 0 ? -1 : 1;
+      this.jukeTargetX = side * (1.8 + Math.random() * 1.5);
+    }
 
-    this.group.position.z += this.speed * dt;
+    const prevX = this.group.position.x;
+    const jukeLerp = this.isEnraged ? 4.8 : 3.5;
+    const desiredX = THREE.MathUtils.clamp(
+      this.jukeTargetX + Math.sin(this.weaveTime * 3.8) * 0.75,
+      -3.5,
+      3.5
+    );
+    this.group.position.x = THREE.MathUtils.lerp(prevX, desiredX, Math.min(1, dt * jukeLerp));
+    if (Math.abs(this.dodgeVelX) > 0.05) {
+      this.group.position.x = THREE.MathUtils.clamp(
+        this.group.position.x + this.dodgeVelX * dt,
+        -3.5,
+        3.5
+      );
+      this.dodgeVelX *= Math.pow(0.08, dt);
+    }
+    const latVel = (this.group.position.x - prevX) / Math.max(dt, 0.001);
+    this.torsoGroup.rotation.z = THREE.MathUtils.clamp(-latVel * 0.07, -0.28, 0.28);
+    this.group.rotation.y = THREE.MathUtils.clamp(latVel * 0.09, -0.45, 0.45);
 
-    const gallopFreq = this.isEnraged ? 3.0 : 2.4;
+    const surgeSpeed = (this.isEnraged ? 1.28 : 1.0) * (2.75 + Math.sin(this.weaveTime * 4.0) * 0.6);
+    this.group.position.z += surgeSpeed * dt;
+
+    const gallopFreq = this.isEnraged ? 3.2 : 2.6;
     this.gallopCycle = (this.gallopCycle + dt * gallopFreq) % 1.0;
 
-    // Primate forward pitch & bounding bob
-    const leap = Math.sin(this.gallopCycle * Math.PI) * 0.14;
+    // High agile knuckle-vault leaps (+0.68m vertical arc)
+    const leap = Math.sin(this.gallopCycle * Math.PI) * 0.68;
     this.torsoGroup.position.y = this.standHeight + leap;
-    this.torsoGroup.rotation.x = 0.22 + Math.sin(this.gallopCycle * Math.PI * 2.0) * 0.12;
+    this.torsoGroup.rotation.x = 0.22 + Math.sin(this.gallopCycle * Math.PI * 2.0) * 0.16;
 
     const phaseF = this.gallopCycle;
     const phaseH = (this.gallopCycle + 0.38) % 1.0;
@@ -1203,6 +1285,10 @@ export class BalloonYeti {
     this.rearingProgress = 0;
     this.baseX = position.x || 0;
     this.weaveTime = Math.random() * Math.PI * 2;
+    this.jukeTimer = 0.85 + Math.random() * 0.5;
+    this.jukeTargetX = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 1.4);
+    this.dodgeVelX = 0;
+    this.dodgeDir = 1;
     this.isEnraged = false;
 
     // Materials: Fast glossy MeshPhongMaterial
@@ -1664,6 +1750,14 @@ export class BalloonYeti {
     }
 
     this.torsoGroup.position.z -= 0.08;
+    this.dodgeDir = Math.random() < 0.5 ? -1 : 1;
+    this.dodgeVelX = this.dodgeDir * 4.0;
+    this.jukeTargetX = THREE.MathUtils.clamp(
+      this.group.position.x + this.dodgeDir * (1.9 + Math.random() * 1.3),
+      -3.3,
+      3.3
+    );
+    this.headGroup.rotation.x = 0.3;
     this._updateHealthBar();
 
     const isFatal = this.hp <= 0.01;
@@ -1729,30 +1823,60 @@ export class BalloonYeti {
       return;
     }
 
-    // 2. Flinch handling: brief stagger without stalling
+    // 2. Flinch handling: brief stagger + sharp lateral dodge while advancing
     if (this.flinchTimer > 0) {
       this.flinchTimer -= dt;
-      this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.08;
-      this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.06;
-      this.group.position.z += this.speed * 0.7 * dt;
+      this.torsoGroup.rotation.z = Math.sin(this.flinchTimer * 40.0) * 0.15;
+      this.torsoGroup.position.y = this.standHeight + Math.sin(this.flinchTimer * 30.0) * 0.08;
+      this.group.position.x = THREE.MathUtils.clamp(
+        this.group.position.x + this.dodgeVelX * dt,
+        -3.5,
+        3.5
+      );
+      this.dodgeVelX *= Math.pow(0.08, dt);
+      this.group.position.z += this.speed * 0.78 * dt;
       return;
     }
 
-    // 3. Towering Bipedal Stomping Charge toward z = -2.1 with lateral weave
+    // 3. Towering Bipedal Leaping Bounds & Unpredictable Alpine Zig-Zags
     this.weaveTime += dt;
-    const weaveOffset = Math.sin(this.weaveTime * 2.0) * 0.85;
-    this.group.position.x = this.baseX + weaveOffset;
-    this.torsoGroup.rotation.z = Math.sin(this.weaveTime * 2.0) * 0.08;
+    this.jukeTimer -= dt;
+    if (this.jukeTimer <= 0) {
+      this.jukeTimer = this.isEnraged ? 0.65 + Math.random() * 0.4 : 0.95 + Math.random() * 0.5;
+      const side = this.group.position.x >= 0 ? -1 : 1;
+      this.jukeTargetX = side * (1.7 + Math.random() * 1.6);
+    }
 
-    this.group.position.z += this.speed * dt;
+    const prevX = this.group.position.x;
+    const jukeLerp = this.isEnraged ? 4.2 : 3.2;
+    const desiredX = THREE.MathUtils.clamp(
+      this.jukeTargetX + Math.sin(this.weaveTime * 3.0) * 0.7,
+      -3.5,
+      3.5
+    );
+    this.group.position.x = THREE.MathUtils.lerp(prevX, desiredX, Math.min(1, dt * jukeLerp));
+    if (Math.abs(this.dodgeVelX) > 0.05) {
+      this.group.position.x = THREE.MathUtils.clamp(
+        this.group.position.x + this.dodgeVelX * dt,
+        -3.5,
+        3.5
+      );
+      this.dodgeVelX *= Math.pow(0.08, dt);
+    }
+    const latVel = (this.group.position.x - prevX) / Math.max(dt, 0.001);
+    this.torsoGroup.rotation.z = THREE.MathUtils.clamp(-latVel * 0.06, -0.25, 0.25);
+    this.group.rotation.y = THREE.MathUtils.clamp(latVel * 0.08, -0.4, 0.4);
 
-    const stompFreq = this.isEnraged ? 2.6 : 2.1;
+    const surgeSpeed = (this.isEnraged ? 1.25 : 1.0) * (2.65 + Math.sin(this.weaveTime * 3.2) * 0.55);
+    this.group.position.z += surgeSpeed * dt;
+
+    const stompFreq = this.isEnraged ? 2.7 : 2.2;
     this.gallopCycle = (this.gallopCycle + dt * stompFreq) % 1.0;
 
-    // Heavy bipedal stomp bob (impacts on each footfall)
-    const stompBob = Math.abs(Math.sin(this.gallopCycle * Math.PI)) * 0.12;
+    // Huge leaping alpine bounds (+0.82m vertical leap)
+    const stompBob = Math.abs(Math.sin(this.gallopCycle * Math.PI)) * 0.82;
     this.torsoGroup.position.y = this.standHeight + stompBob;
-    this.torsoGroup.rotation.x = -0.05 + Math.sin(this.gallopCycle * Math.PI * 2.0) * 0.08;
+    this.torsoGroup.rotation.x = -0.05 + Math.sin(this.gallopCycle * Math.PI * 2.0) * 0.14;
 
     // Stomping legs (bipedal alternating)
     const legPhase = this.gallopCycle * Math.PI * 2.0;

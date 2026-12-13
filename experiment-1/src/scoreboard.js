@@ -148,15 +148,15 @@ export class Scoreboard {
     labelMesh.position.set(0, -0.25, 0.02);
     this.targetGroup.add(labelMesh);
 
-    // Hitbox for raycasting
+    // Hitbox for raycasting (generous 0.34m radius for crisp Quest 3 upper-target hits)
     const hitSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 8, 8),
+      new THREE.SphereGeometry(0.34, 8, 8),
       new THREE.MeshBasicMaterial({ visible: false })
     );
     this.targetGroup.add(hitSphere);
     this.targetHitbox = {
       mesh: hitSphere,
-      radius: 0.26,
+      radius: 0.34,
       part: 'start_target',
       target: this,
     };
@@ -187,10 +187,12 @@ export class Scoreboard {
   }
 
   setTargetVisible(visible, label = 'START', cooldown = 1.5) {
+    const wasVisible = this.targetGroup.visible;
+    const prevLabel = this.targetLabel;
     this.targetGroup.visible = visible;
     this.targetLabel = label;
-    if (visible) {
-      this.targetCooldown = cooldown; // 1.5s safety cooldown
+    if (visible && (!wasVisible || prevLabel !== label)) {
+      this.targetCooldown = cooldown; // 1.5s safety cooldown only on transition
       this.updateTargetLabel(label);
     }
   }
@@ -500,11 +502,15 @@ export class Scoreboard {
       this.targetCooldown = Math.max(0, this.targetCooldown - dt);
     }
 
-    // Bob target gently when active
+    // Bob target gently when active; dim scale slightly during 1.5s cooldown
     if (this.targetGroup.visible) {
       const t = Date.now() * 0.003;
       this.targetGroup.position.y = Math.sin(t) * 0.02;
       this.targetGroup.rotation.y = Math.sin(t * 0.7) * 0.12;
+      const targetScale = this.targetCooldown > 0 ? 0.85 : 1.0;
+      this.targetGroup.scale.setScalar(
+        THREE.MathUtils.lerp(this.targetGroup.scale.x, targetScale, Math.min(1, dt * 12))
+      );
     }
 
     const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;

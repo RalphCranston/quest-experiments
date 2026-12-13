@@ -4,7 +4,6 @@
 const AUDIO_FILES = [
   'pistol_shot',
   'balloon_pop',
-  'wound_hiss',
   'doe_deflate',
   'rubber_squeak',
   'deer_snort',
@@ -248,12 +247,13 @@ class SoundEngine {
     this._synthBalloonPop(isBuck);
   }
 
-  // --- 3. Wounded Air Hiss (wound_hiss.mp3) ---
+  // --- 3. Wounded Hit Feedback (subtle rubber squeak instead of hiss) ---
   playWoundHiss() {
-    if (this.playSample('wound_hiss', { volume: 0.85 })) {
+    const rate = 0.85 + Math.random() * 0.12;
+    if (this.playSample('rubber_squeak', { volume: 0.45, playbackRate: rate })) {
       return;
     }
-    this._synthWoundHiss();
+    this._synthRubberSqueak();
   }
 
   // --- 4. Sad Balloon Deflate (doe_deflate.mp3) ---

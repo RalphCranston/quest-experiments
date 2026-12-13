@@ -194,9 +194,13 @@ export class BalloonDeer {
     this.blobShadow.position.set(0, 0.015, 0);
     this.group.add(this.blobShadow);
 
-    // Inner Model Group
+    // Inner Model Group (rotated 180 deg so -Z-built models face local +Z forward)
     this.torsoGroup = new THREE.Group();
+    this.torsoGroup.rotation.y = Math.PI;
     this.group.add(this.torsoGroup);
+
+    this._lastCheckPos = position.clone();
+    this._stuckTimer = 0;
 
     // Build dedicated biome model
     if (this.biome === 'tropical') {
@@ -820,11 +824,11 @@ export class BalloonDeer {
       }
     }
 
-    this._move(dt, obstacles);
+    this._move(dt, obstacles, allAnimals);
     this._animateLimbs(dt);
   }
 
-  _move(dt, obstacles) {
+  _move(dt, obstacles, allAnimals = []) {
     const angleDiff = normalizeAngle(this.targetHeading - this.heading);
     this.heading = normalizeAngle(this.heading + THREE.MathUtils.clamp(angleDiff, -this.turnSpeed * dt, this.turnSpeed * dt));
     this.group.rotation.y = this.heading;
@@ -841,7 +845,7 @@ export class BalloonDeer {
     p.x += fwdX * currentSpeed * dt;
     p.z += fwdZ * currentSpeed * dt;
 
-    // Obstacle Avoidance
+    // Gentle Obstacle Avoidance
     for (let i = 0; i < obstacles.length; i++) {
       const ob = obstacles[i];
       const dx = p.x - ob.x;
@@ -849,11 +853,45 @@ export class BalloonDeer {
       const dist = Math.hypot(dx, dz);
       const minDist = ob.radius + 0.45;
       if (dist < minDist && dist > 0.001) {
-        const push = (minDist - dist) / dist;
+        const push = ((minDist - dist) / dist) * 0.6;
         p.x += dx * push;
         p.z += dz * push;
         this.targetHeading = normalizeAngle(Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.4);
       }
+    }
+
+    // Animal-to-Animal Separation (prevents bunching or wedging together)
+    for (let i = 0; i < allAnimals.length; i++) {
+      const other = allAnimals[i];
+      if (!other || other === this || !other.isAlive || !other.group) continue;
+      const dx = p.x - other.group.position.x;
+      const dz = p.z - other.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      const minSep = 1.35;
+      if (dist < minSep && dist > 0.001) {
+        const push = ((minSep - dist) / dist) * 0.5;
+        p.x += dx * push;
+        p.z += dz * push;
+        if (this.state === 'CAUTIOUS_WALK' || this.state === 'BOUNDING') {
+          this.targetHeading = normalizeAngle(Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.5);
+        }
+      }
+    }
+
+    // Anti-Stuck Watchdog: if moving state stalls for 0.8s, steer toward clearing center
+    if (this.state === 'CAUTIOUS_WALK' || this.state === 'BOUNDING') {
+      this._stuckTimer += dt;
+      if (this._stuckTimer >= 0.8) {
+        const moved = Math.hypot(p.x - this._lastCheckPos.x, p.z - this._lastCheckPos.z);
+        this._lastCheckPos.copy(p);
+        this._stuckTimer = 0;
+        if (moved < 0.1) {
+          this.targetHeading = normalizeAngle(Math.atan2(0 - p.x, -6.5 - p.z) + (Math.random() - 0.5) * 0.6);
+        }
+      }
+    } else {
+      this._stuckTimer = 0;
+      this._lastCheckPos.copy(p);
     }
 
     // STRICT BOUNDS ENFORCEMENT & REFLECTION (Never cross z > -2.8 toward player!)

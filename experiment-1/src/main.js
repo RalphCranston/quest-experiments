@@ -315,32 +315,66 @@ function spawnDeer(fromCover = true) {
   const livingMales = animals.filter((a) => a.isAlive && a.kind === maleKind).length;
   const isBuck = livingMales < 2 ? true : Math.random() < 0.52;
 
-  let x, z, heading;
   const coverSpots = forest.getTreeSpawnSpots();
+  const obstacles = forest.getObstacles();
+  const candidates = [];
 
-  // Edge and cover spawning ONLY (never pop out of thin air in middle of clearing!)
-  const sideRoll = Math.random();
-  if (coverSpots.length > 0 && Math.random() < 0.55) {
-    const spot = coverSpots[Math.floor(Math.random() * coverSpots.length)];
-    x = spot.x;
-    z = spot.z;
-    heading = Math.atan2(0 - x, -6.5 - z) + (Math.random() - 0.5) * 0.4;
-  } else if (sideRoll < 0.45) {
-    // Dense Left Flank edge
-    x = -5.8;
-    z = -4.0 - Math.random() * 6.5;
-    heading = Math.PI * 0.5 + (Math.random() - 0.5) * 0.5; // step eastward into clearing
-  } else if (sideRoll < 0.9) {
-    // Dense Right Flank edge
-    x = 5.8;
-    z = -4.0 - Math.random() * 6.5;
-    heading = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.5; // step westward into clearing
-  } else {
-    // Dense Back Forest Wall
-    x = (Math.random() - 0.5) * 7.0;
-    z = -11.5;
-    heading = 0 + (Math.random() - 0.5) * 0.5; // step forward +Z into clearing
+  for (let i = 0; i < coverSpots.length; i++) {
+    candidates.push({ x: coverSpots[i].x, z: coverSpots[i].z });
   }
+  candidates.push(
+    { x: -5.8, z: -4.2 },
+    { x: -5.8, z: -6.8 },
+    { x: -5.8, z: -9.5 },
+    { x: 5.8, z: -4.2 },
+    { x: 5.8, z: -6.8 },
+    { x: 5.8, z: -9.5 },
+    { x: -3.2, z: -11.4 },
+    { x: 0.0, z: -11.4 },
+    { x: 3.2, z: -11.4 }
+  );
+
+  // Shuffle candidates
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = candidates[i];
+    candidates[i] = candidates[j];
+    candidates[j] = tmp;
+  }
+
+  let chosen = null;
+  let bestScore = -1;
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    let minAnimalDist = 999;
+    for (let j = 0; j < animals.length; j++) {
+      const a = animals[j];
+      if (!a.isAlive) continue;
+      const d = Math.hypot(c.x - a.group.position.x, c.z - a.group.position.z);
+      if (d < minAnimalDist) minAnimalDist = d;
+    }
+
+    let minObsDist = 999;
+    for (let j = 0; j < obstacles.length; j++) {
+      const ob = obstacles[j];
+      const d = Math.hypot(c.x - ob.x, c.z - ob.z) - (ob.radius || 0.4);
+      if (d < minObsDist) minObsDist = d;
+    }
+
+    if (minAnimalDist >= 2.2 && minObsDist >= 0.45) {
+      chosen = c;
+      break;
+    }
+    const score = Math.min(minAnimalDist, 4.0) + Math.min(minObsDist, 1.0);
+    if (score > bestScore) {
+      bestScore = score;
+      chosen = c;
+    }
+  }
+
+  const x = chosen ? chosen.x : -5.8;
+  const z = chosen ? chosen.z : -6.5;
+  const heading = Math.atan2(0 - x, -6.5 - z) + (Math.random() - 0.5) * 0.35;
 
   const deer = new BalloonDeer({
     isBuck,
@@ -434,7 +468,7 @@ function clearAllAnimals() {
 // Initial gallery wildlife
 forest.setBiome('temperate');
 sound.setBiomeAmbience('temperate');
-for (let i = 0; i < TARGET_DEER_COUNT; i++) {
+for (let i = 0; i < 3; i++) {
   spawnDeer(true);
 }
 
@@ -493,7 +527,7 @@ function startRound(roundNum) {
 
   sound.playStartFanfare();
 
-  for (let i = 0; i < TARGET_DEER_COUNT; i++) {
+  for (let i = 0; i < 3; i++) {
     spawnDeer(true);
   }
 }
@@ -558,7 +592,7 @@ function startBossAttack(roundNum) {
     bossKind = 'bear';
     sound.playBearRoar();
     activeBoss = new BalloonBear({
-      position: new THREE.Vector3(0, 0, -14.5),
+      position: new THREE.Vector3(0, 0, -15.5),
       playerCount: network.activePlayers.length,
     });
   } else if (roundNum === 2) {
@@ -569,7 +603,7 @@ function startBossAttack(roundNum) {
     sound.playGorillaChestBeat();
     sound.playGorillaRoar();
     activeBoss = new BalloonGorilla({
-      position: new THREE.Vector3(0, 0, -14.5),
+      position: new THREE.Vector3(0, 0, -15.5),
       playerCount: network.activePlayers.length,
     });
   } else {
@@ -579,7 +613,7 @@ function startBossAttack(roundNum) {
     bossKind = 'yeti';
     sound.playYetiRoar();
     activeBoss = new BalloonYeti({
-      position: new THREE.Vector3(0, 0, -14.5),
+      position: new THREE.Vector3(0, 0, -15.5),
       playerCount: network.activePlayers.length,
     });
   }
@@ -781,7 +815,9 @@ function handleAuthoritativeShot(shot) {
         network.broadcast(fxPayload);
 
         // Immediate replacement if bonus critter was popped to keep clearing lively!
-        if (isBonusRound && popData.isBonus) {
+        const inBonusRound =
+          gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3';
+        if (inBonusRound && popData.isBonus) {
           spawnBonusCritter();
         }
 
@@ -1406,6 +1442,9 @@ renderer.setAnimationLoop(() => {
         roundTimer = 0;
         if (gameState === 'BONUS_1') {
           gameState = 'INTERMISSION_1';
+          currentBiome = 'tropical';
+          forest.setBiome('tropical');
+          sound.setBiomeAmbience('tropical');
           sound.playRoundComplete();
           clearAllAnimals();
           scoreboard.setData({
@@ -1417,6 +1456,9 @@ renderer.setAnimationLoop(() => {
           scoreboard.setTargetVisible(true, 'ROUND 2: TROPICAL');
         } else if (gameState === 'BONUS_2') {
           gameState = 'INTERMISSION_2';
+          currentBiome = 'mountain';
+          forest.setBiome('mountain');
+          sound.setBiomeAmbience('mountain');
           sound.playRoundComplete();
           clearAllAnimals();
           scoreboard.setData({
@@ -1481,7 +1523,7 @@ renderer.setAnimationLoop(() => {
     }
 
     // 2. Animal Population Spawning & Management (Host Only)
-    if (isHuntingRound || gameState === 'IDLE' || gameState.startsWith('INTERMISSION')) {
+    if (isHuntingRound || gameState === 'IDLE') {
       deerSpawnTimer += dt;
       const activeDeerCount = animals.filter(
         (a) => a.isAlive && a.kind !== 'bear' && a.kind !== 'gorilla' && a.kind !== 'yeti'
