@@ -7,38 +7,43 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
   };
 }
 
-// 3D Canvas Scoreboard and Shootable Next-Round Balloon Target
-// Supports Solo play and 3-Player side-by-side multiplayer (P1 Gold, P2 Cyan, P3 Pink)
-
+/**
+ * Scoreboard: Compact Overhead Banner (~1.28m wide x 0.44m tall) at y = 2.75, z = -1.65.
+ * Mounted high and clear of aerial flight paths & shooting lanes.
+ * Includes shootable bullseye target mounted on the right flank (local x = +0.86, y = 0, z = +0.04)
+ * with built-in 1.5s safety cooldown when rounds complete.
+ */
 export class Scoreboard {
   constructor(scene) {
     this.scene = scene;
     this.group = new THREE.Group();
-    this.group.position.set(0, 2.42, -1.6);
+    // Compact overhead placement at y = 2.75, z = -1.65
+    this.group.position.set(0, 2.75, -1.65);
     this.scene.add(this.group);
 
-    // Canvas setup (1024x512) for ultra-sharp readability in Quest 3 headset
+    // Canvas setup (1024x352) for crisp 1:1 aspect ratio with 1.28m x 0.44m plane
     this.canvas = document.createElement('canvas');
     this.canvas.width = 1024;
-    this.canvas.height = 512;
+    this.canvas.height = 352;
     this.ctx = this.canvas.getContext('2d');
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
 
-    // Board Mesh (1.9m wide by 0.95m tall)
+    // Board Mesh (1.28m wide by 0.44m tall)
     const boardMat = new THREE.MeshBasicMaterial({
       map: this.texture,
       side: THREE.DoubleSide,
     });
-    this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.95), boardMat);
+    this.boardMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.44), boardMat);
     this.group.add(this.boardMesh);
 
-    // Polished Brass Frame with carnival rivet corners
+    // Polished Brass Frame
     this._buildFrame();
 
-    // Shootable Next-Round / Start Balloon Target
+    // Integrated Shootable Next-Round / Start Target on right flank
+    this.targetCooldown = 0;
     this._buildTarget();
 
     // State data
@@ -46,7 +51,7 @@ export class Scoreboard {
     this.score = 0;
     this.pops = 0;
     this.highScore = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
-    this.timeLeft = 45;
+    this.timeLeft = 40;
     this.statusText = 'SHOOT TARGET TO START (ROUND 1/3)!';
     this.statusColor = '#fbbf24';
 
@@ -71,12 +76,12 @@ export class Scoreboard {
       roughness: 0.25,
     });
 
-    const w = 1.94;
-    const h = 0.99;
-    const t = 0.04;
+    const w = 1.32;
+    const h = 0.48;
+    const t = 0.025;
 
     // Top & Bottom bars
-    const hBar = new THREE.BoxGeometry(w, t, 0.03);
+    const hBar = new THREE.BoxGeometry(w, t, 0.025);
     const topBar = new THREE.Mesh(hBar, frameMat);
     topBar.position.set(0, h * 0.5, 0.01);
     this.group.add(topBar);
@@ -86,7 +91,7 @@ export class Scoreboard {
     this.group.add(btmBar);
 
     // Left & Right bars
-    const vBar = new THREE.BoxGeometry(t, h, 0.03);
+    const vBar = new THREE.BoxGeometry(t, h, 0.025);
     const lBar = new THREE.Mesh(vBar, frameMat);
     lBar.position.set(-w * 0.5, 0, 0.01);
     this.group.add(lBar);
@@ -96,39 +101,40 @@ export class Scoreboard {
     this.group.add(rBar);
   }
 
-  // --- Shootable 3D Balloon Bullseye Target ---
+  // --- Integrated Shootable 3D Balloon Bullseye Target ---
+  // Positioned at local x = +0.86, y = 0, z = +0.04 on the upper scoreboard group (~0.24m radius)
   _buildTarget() {
     this.targetGroup = new THREE.Group();
-    this.targetGroup.position.set(0, 1.48, -2.4);
-    this.scene.add(this.targetGroup);
+    this.targetGroup.position.set(0.86, 0, 0.04);
+    this.group.add(this.targetGroup);
 
-    // Target balloon materials (Fast glossy MeshPhongMaterial)
+    // Fast glossy MeshPhongMaterial (zero MeshPhysicalMaterial invariant)
     const redMat = new THREE.MeshPhongMaterial({ color: 0xef233c, shininess: 105, specular: 0x666666 });
     const yellowMat = new THREE.MeshPhongMaterial({ color: 0xffd166, shininess: 105, specular: 0x666666 });
     const blueMat = new THREE.MeshPhongMaterial({ color: 0x118ab2, shininess: 105, specular: 0x666666 });
     const whiteMat = new THREE.MeshPhongMaterial({ color: 0xfffcf2, shininess: 105, specular: 0x666666 });
 
-    // Concentric Balloon Rings
-    const rOuter = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.045, 12, 32), redMat);
+    // Concentric Balloon Rings (outer radius ~0.24m)
+    const rOuter = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.026, 12, 32), redMat);
     this.targetGroup.add(rOuter);
 
-    const rMid = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.042, 12, 32), yellowMat);
+    const rMid = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.023, 12, 32), yellowMat);
     this.targetGroup.add(rMid);
 
-    const rInner = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.038, 12, 32), blueMat);
+    const rInner = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.02, 12, 32), blueMat);
     this.targetGroup.add(rInner);
 
-    const bullseye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 16), whiteMat);
+    const bullseye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 16), whiteMat);
     this.targetGroup.add(bullseye);
 
-    // Gold Star in center
-    const starGeom = new THREE.CylinderGeometry(0.05, 0.05, 0.02, 5);
+    // Center Gold Star
+    const starGeom = new THREE.CylinderGeometry(0.03, 0.03, 0.015, 5);
     const starMesh = new THREE.Mesh(starGeom, yellowMat);
     starMesh.rotation.x = Math.PI / 2;
-    starMesh.position.z = 0.04;
+    starMesh.position.z = 0.025;
     this.targetGroup.add(starMesh);
 
-    // Canvas Label banner suspended beneath target: "SHOOT TO START"
+    // Canvas Label banner suspended beneath target: "START", "NEXT", "RETRY"
     this.targetLabelCanvas = document.createElement('canvas');
     this.targetLabelCanvas.width = 512;
     this.targetLabelCanvas.height = 128;
@@ -136,33 +142,33 @@ export class Scoreboard {
 
     this.targetLabelTex = new THREE.CanvasTexture(this.targetLabelCanvas);
     const labelMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.8, 0.2),
+      new THREE.PlaneGeometry(0.48, 0.13),
       new THREE.MeshBasicMaterial({ map: this.targetLabelTex, transparent: true, side: THREE.DoubleSide })
     );
-    labelMesh.position.set(0, -0.42, 0.02);
+    labelMesh.position.set(0, -0.25, 0.02);
     this.targetGroup.add(labelMesh);
 
     // Hitbox for raycasting
     const hitSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 8, 8),
+      new THREE.SphereGeometry(0.26, 8, 8),
       new THREE.MeshBasicMaterial({ visible: false })
     );
     this.targetGroup.add(hitSphere);
     this.targetHitbox = {
       mesh: hitSphere,
-      radius: 0.42,
+      radius: 0.26,
       part: 'start_target',
       target: this,
     };
 
-    this.updateTargetLabel('SHOOT TO START!');
+    this.updateTargetLabel('START');
   }
 
   updateTargetLabel(text) {
     const ctx = this.targetLabelCtx;
     ctx.clearRect(0, 0, 512, 128);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.roundRect(10, 10, 492, 108, 20);
     ctx.fill();
 
@@ -170,7 +176,7 @@ export class Scoreboard {
     ctx.lineWidth = 6;
     ctx.stroke();
 
-    ctx.font = '900 38px "Impact", -apple-system, sans-serif';
+    ctx.font = '900 42px "Impact", -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -180,16 +186,23 @@ export class Scoreboard {
     this.targetLabelTex.needsUpdate = true;
   }
 
-  setTargetVisible(visible, label = 'SHOOT FOR NEXT ROUND!') {
+  setTargetVisible(visible, label = 'START', cooldown = 1.5) {
     this.targetGroup.visible = visible;
     this.targetLabel = label;
     if (visible) {
+      this.targetCooldown = cooldown; // 1.5s safety cooldown
       this.updateTargetLabel(label);
     }
   }
 
   isTargetActive() {
-    return this.targetGroup.visible;
+    return this.targetGroup.visible && this.targetCooldown <= 0;
+  }
+
+  getTargetWorldPosition() {
+    const v = new THREE.Vector3();
+    this.targetGroup.getWorldPosition(v);
+    return v;
   }
 
   setData({
@@ -267,7 +280,7 @@ export class Scoreboard {
   render() {
     const ctx = this.ctx;
     const w = 1024;
-    const h = 512;
+    const h = 352;
 
     // Dark carnival scoreboard background
     const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
@@ -278,37 +291,33 @@ export class Scoreboard {
 
     // Inner gold border
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(12, 12, w - 24, h - 24);
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
 
     // Top Header Banner
     ctx.fillStyle = '#78350f';
-    ctx.fillRect(18, 18, w - 36, 68);
+    ctx.fillRect(16, 16, w - 32, 44);
 
-    ctx.font = '900 36px "Impact", -apple-system, sans-serif';
+    ctx.font = '900 28px "Impact", -apple-system, sans-serif';
     ctx.fillStyle = '#fef3c7';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🎪  BALLOON BUCK GALLERY  🎪', w / 2, 52);
+    ctx.fillText('🎪  BALLOON BUCK GALLERY  🎪', w / 2, 38);
 
-    // Sub-header Row: ROUND / ROOM CODE / HIGH SCORE
-    ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    // Sub-header Row: ROUND / POPS or TIMER / HIGH SCORE
+    ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     const roundLabel = typeof this.round === 'string' ? this.round : `ROUND: ${this.round}/3`;
-    const isBossAttack =
-      roundLabel === 'GRIZZLY ATTACK!' ||
-      roundLabel === 'GORILLA ATTACK!' ||
-      roundLabel === 'YETI ATTACK!' ||
-      roundLabel.includes('ATTACK');
+    const isBossAttack = roundLabel.includes('ATTACK');
     if (isBossAttack) {
       ctx.fillStyle = '#ef4444';
-      ctx.font = '900 26px "Impact", -apple-system, sans-serif';
+      ctx.font = '900 20px "Impact", -apple-system, sans-serif';
     } else {
       ctx.fillStyle = '#94a3b8';
     }
-    ctx.fillText(roundLabel, 48, 124);
+    ctx.fillText(roundLabel, 36, 84);
 
-    // Center Timer Badge in Sub-header (only when in multiplayer)
+    // Center Timer Badge or Pops
     if (this.isMultiplayer) {
       const seconds = Math.max(0, Math.ceil(this.timeLeft));
       const mins = Math.floor(seconds / 60);
@@ -324,28 +333,28 @@ export class Scoreboard {
       } else {
         ctx.fillStyle = '#4ade80';
       }
-      ctx.fillText(timeStr, w / 2, 124);
+      ctx.fillText(timeStr, w / 2, 84);
     } else {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`POPS: ${this.pops}`, w / 2, 124);
+      ctx.fillText(`POPS: ${this.pops}`, w / 2, 84);
     }
 
     ctx.textAlign = 'right';
     if (this.roomCode) {
       ctx.fillStyle = '#fbbf24';
-      ctx.fillText(`ROOM CODE: ${this.roomCode}`, w - 48, 124);
+      ctx.fillText(`ROOM CODE: ${this.roomCode}`, w - 36, 84);
     } else {
       ctx.fillStyle = '#f59e0b';
-      ctx.fillText(`HIGH SCORE: ${this.highScore}`, w - 48, 124);
+      ctx.fillText(`HIGH SCORE: ${this.highScore}`, w - 36, 84);
     }
 
     // Divider
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(48, 144);
-    ctx.lineTo(w - 48, 144);
+    ctx.moveTo(36, 102);
+    ctx.lineTo(w - 36, 102);
     ctx.stroke();
 
     // Central Main Display: Solo Mode OR 3-Player Side-by-Side Mode
@@ -357,17 +366,17 @@ export class Scoreboard {
 
     // Bottom Status Banner Box
     ctx.fillStyle = '#0f172a';
-    ctx.roundRect(48, 368, w - 96, 108, 16);
+    ctx.roundRect(36, 266, w - 72, 66, 12);
     ctx.fill();
     ctx.strokeStyle = this.statusColor;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 3;
     ctx.stroke();
 
-    ctx.font = '900 36px "Impact", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = '900 26px "Impact", -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.fillStyle = this.statusColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(this.statusText, w / 2, 422);
+    ctx.fillText(this.statusText, w / 2, 299);
 
     this.texture.needsUpdate = true;
     this.needsRedraw = false;
@@ -376,13 +385,13 @@ export class Scoreboard {
   _renderSoloMainDisplay(ctx, w) {
     // 1. Left Box: SCORE
     ctx.fillStyle = '#1e293b';
-    ctx.roundRect(48, 164, 430, 180, 16);
+    ctx.roundRect(36, 116, 452, 136, 12);
     ctx.fill();
 
-    ctx.font = '700 24px -apple-system, sans-serif';
+    ctx.font = '700 18px -apple-system, sans-serif';
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'center';
-    ctx.fillText('SCORE', 263, 202);
+    ctx.fillText('SCORE', 262, 142);
 
     let scoreStr = '';
     if (this.score < 0) {
@@ -390,26 +399,26 @@ export class Scoreboard {
     } else {
       scoreStr = this.score.toString().padStart(4, '0');
     }
-    ctx.font = '900 78px "Impact", -apple-system, sans-serif';
+    ctx.font = '900 64px "Impact", -apple-system, sans-serif';
     ctx.fillStyle = this.score < 0 ? '#ef4444' : '#38bdf8';
-    ctx.fillText(scoreStr, 263, 280);
+    ctx.fillText(scoreStr, 262, 204);
 
     // 2. Right Box: TIME LEFT
     ctx.fillStyle = '#1e293b';
-    ctx.roundRect(546, 164, 430, 180, 16);
+    ctx.roundRect(536, 116, 452, 136, 12);
     ctx.fill();
 
-    ctx.font = '700 24px -apple-system, sans-serif';
+    ctx.font = '700 18px -apple-system, sans-serif';
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'center';
-    ctx.fillText('TIME LEFT', 761, 202);
+    ctx.fillText('TIME LEFT', 762, 142);
 
     const seconds = Math.max(0, Math.ceil(this.timeLeft));
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     const timeStr = `${mins}:${secs.toString().padStart(2, '0')}`;
 
-    ctx.font = '900 78px "Impact", -apple-system, sans-serif';
+    ctx.font = '900 64px "Impact", -apple-system, sans-serif';
     if (seconds <= 10 && seconds > 0) {
       const flash = Math.sin(Date.now() * 0.012) > 0;
       ctx.fillStyle = flash ? '#ef4444' : '#ffffff';
@@ -418,29 +427,27 @@ export class Scoreboard {
     } else {
       ctx.fillStyle = '#4ade80';
     }
-    ctx.fillText(timeStr, 761, 280);
+    ctx.fillText(timeStr, 762, 204);
   }
 
   _renderMultiplayerMainDisplay(ctx, w) {
-    // 3 side-by-side columns for P1 (Host Gold), P2 (Guest 1 Cyan), P3 (Guest 2 Coral/Pink)
     const players = [
       { id: 1, name: 'P1 [HOST]', color: '#fbbf24', border: '#f59e0b' },
       { id: 2, name: 'P2 [GUEST 1]', color: '#38bdf8', border: '#0284c7' },
       { id: 3, name: 'P3 [GUEST 2]', color: '#f472b6', border: '#db2777' },
     ];
 
-    // Find highest score among active connected players
     let maxScore = -99999;
     this.activePlayers.forEach((pid) => {
       const s = this.playerScores[pid] || 0;
       if (s > maxScore) maxScore = s;
     });
 
-    const colW = 294;
-    const gap = 22;
-    const startX = 48;
-    const boxY = 164;
-    const boxH = 180;
+    const colW = 302;
+    const gap = 20;
+    const startX = 36;
+    const boxY = 116;
+    const boxH = 136;
 
     players.forEach((p, idx) => {
       const x = startX + idx * (colW + gap);
@@ -449,60 +456,57 @@ export class Scoreboard {
       const pops = this.playerPops[p.id] || 0;
       const isLeader = isConnected && score === maxScore && score > 0;
 
-      // Card Background
       ctx.fillStyle = isConnected ? '#1e293b' : 'rgba(30, 41, 59, 0.45)';
-      ctx.roundRect(x, boxY, colW, boxH, 16);
+      ctx.roundRect(x, boxY, colW, boxH, 12);
       ctx.fill();
 
-      // Border: Highlight current leader with glowing gold border
       ctx.strokeStyle = isLeader ? '#fbbf24' : isConnected ? p.border : '#334155';
-      ctx.lineWidth = isLeader ? 5 : 2;
+      ctx.lineWidth = isLeader ? 4 : 2;
       ctx.stroke();
 
-      // Leader Crown Badge
       if (isLeader) {
-        ctx.font = '700 24px sans-serif';
+        ctx.font = '700 20px sans-serif';
         ctx.textAlign = 'right';
         ctx.fillStyle = '#fbbf24';
-        ctx.fillText('👑', x + colW - 14, boxY + 28);
+        ctx.fillText('👑', x + colW - 10, boxY + 24);
       }
 
-      // Player Label
-      ctx.font = '800 20px -apple-system, sans-serif';
+      ctx.font = '800 17px -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = isConnected ? p.color : '#64748b';
       const label = p.id === this.localPlayerId ? `${p.name} (YOU)` : p.name;
-      ctx.fillText(label, x + colW / 2, boxY + 28);
+      ctx.fillText(label, x + colW / 2, boxY + 24);
 
       if (!isConnected) {
-        ctx.font = '700 24px -apple-system, sans-serif';
+        ctx.font = '700 20px -apple-system, sans-serif';
         ctx.fillStyle = '#475569';
-        ctx.fillText('WAITING...', x + colW / 2, boxY + 104);
+        ctx.fillText('WAITING...', x + colW / 2, boxY + 80);
         return;
       }
 
-      // Score Digits
       let scoreStr = score < 0 ? `-${Math.abs(score).toString().padStart(3, '0')}` : score.toString().padStart(4, '0');
-      ctx.font = '900 58px "Impact", -apple-system, sans-serif';
+      ctx.font = '900 48px "Impact", -apple-system, sans-serif';
       ctx.fillStyle = score < 0 ? '#ef4444' : p.color;
-      ctx.fillText(scoreStr, x + colW / 2, boxY + 102);
+      ctx.fillText(scoreStr, x + colW / 2, boxY + 78);
 
-      // Pops Subtitle
-      ctx.font = '700 20px -apple-system, sans-serif';
+      ctx.font = '700 16px -apple-system, sans-serif';
       ctx.fillStyle = '#94a3b8';
-      ctx.fillText(`${pops} POPS`, x + colW / 2, boxY + 148);
+      ctx.fillText(`${pops} POPS`, x + colW / 2, boxY + 114);
     });
   }
 
   update(dt) {
-    // Bob the shootable target gently when active
-    if (this.targetGroup.visible) {
-      const t = Date.now() * 0.0025;
-      this.targetGroup.position.y = 1.48 + Math.sin(t) * 0.06;
-      this.targetGroup.rotation.y = Math.sin(t * 0.8) * 0.15;
+    if (this.targetCooldown > 0) {
+      this.targetCooldown = Math.max(0, this.targetCooldown - dt);
     }
 
-    // Throttle under-10s flash redraws to 4 Hz (every 0.25s) instead of redrawing every frame!
+    // Bob target gently when active
+    if (this.targetGroup.visible) {
+      const t = Date.now() * 0.003;
+      this.targetGroup.position.y = Math.sin(t) * 0.02;
+      this.targetGroup.rotation.y = Math.sin(t * 0.7) * 0.12;
+    }
+
     const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
     const isFlashing = this.timeLeft <= 10 && this.timeLeft > 0;
 

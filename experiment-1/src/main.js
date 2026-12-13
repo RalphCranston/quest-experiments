@@ -91,7 +91,7 @@ pistol.attachToDesktop();
 
 // Start looping woodland ambience on first user interaction
 function initAmbience() {
-  sound.startWoodlandAmbience();
+  sound.setBiomeAmbience(currentBiome);
 }
 window.addEventListener('click', initAmbience, { once: true });
 window.addEventListener('keydown', initAmbience, { once: true });
@@ -310,45 +310,43 @@ let snapshotTimer = 0;
 let poseTimer = 0;
 
 // --- Spawning Logic ---
-function spawnDeer(fromCover = false) {
-  const maleKind = currentBiome === 'tropical' ? 'stag' : currentBiome === 'mountain' ? 'ram' : 'buck';
+function spawnDeer(fromCover = true) {
+  const maleKind = currentBiome === 'tropical' ? 'boar' : currentBiome === 'mountain' ? 'ibex' : 'buck';
   const livingMales = animals.filter((a) => a.isAlive && a.kind === maleKind).length;
   const isBuck = livingMales < 2 ? true : Math.random() < 0.52;
 
   let x, z, heading;
   const coverSpots = forest.getTreeSpawnSpots();
 
-  if (fromCover && coverSpots.length > 0 && Math.random() < 0.65) {
+  // Edge and cover spawning ONLY (never pop out of thin air in middle of clearing!)
+  const sideRoll = Math.random();
+  if (coverSpots.length > 0 && Math.random() < 0.55) {
     const spot = coverSpots[Math.floor(Math.random() * coverSpots.length)];
     x = spot.x;
     z = spot.z;
-    heading = Math.atan2(0 - x, -7.0 - z) + (Math.random() - 0.5) * 0.4;
-  } else if (fromCover) {
-    const entry = Math.random();
-    if (entry < 0.45) {
-      x = FIELD_BOUNDS.minX + 0.15;
-      z = -4.0 - Math.random() * 7.5;
-      heading = Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-    } else if (entry < 0.9) {
-      x = FIELD_BOUNDS.maxX - 0.15;
-      z = -4.0 - Math.random() * 7.5;
-      heading = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-    } else {
-      x = (Math.random() - 0.5) * 8.5;
-      z = FIELD_BOUNDS.minZ + 0.15;
-      heading = (Math.random() - 0.5) * 0.5;
-    }
+    heading = Math.atan2(0 - x, -6.5 - z) + (Math.random() - 0.5) * 0.4;
+  } else if (sideRoll < 0.45) {
+    // Dense Left Flank edge
+    x = -5.8;
+    z = -4.0 - Math.random() * 6.5;
+    heading = Math.PI * 0.5 + (Math.random() - 0.5) * 0.5; // step eastward into clearing
+  } else if (sideRoll < 0.9) {
+    // Dense Right Flank edge
+    x = 5.8;
+    z = -4.0 - Math.random() * 6.5;
+    heading = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.5; // step westward into clearing
   } else {
-    x = (Math.random() - 0.5) * 8.5;
-    z = -4.2 - Math.random() * 7.0;
-    heading = Math.random() * Math.PI * 2;
+    // Dense Back Forest Wall
+    x = (Math.random() - 0.5) * 7.0;
+    z = -11.5;
+    heading = 0 + (Math.random() - 0.5) * 0.5; // step forward +Z into clearing
   }
 
   const deer = new BalloonDeer({
     isBuck,
     position: new THREE.Vector3(x, 0, z),
     heading,
-    initialState: fromCover ? 'CAUTIOUS_WALK' : 'GRAZING',
+    initialState: 'CAUTIOUS_WALK',
     biome: currentBiome,
   });
 
@@ -359,49 +357,61 @@ function spawnDeer(fromCover = false) {
 }
 
 function spawnBonusCritter() {
-  const spots = forest.getPopUpSpots();
-  const fromCover = spots.length > 0 && Math.random() < 0.6;
   let x, z, heading;
-
-  if (fromCover) {
-    const sp = spots[Math.floor(Math.random() * spots.length)];
-    x = sp.x;
-    z = sp.z;
-    heading = (Math.random() - 0.5) * 0.8;
-  } else {
-    const startLeft = Math.random() < 0.5;
-    x = startLeft ? FIELD_BOUNDS.minX + 0.2 : FIELD_BOUNDS.maxX - 0.2;
-    z = -4.0 - Math.random() * 7.5;
-    heading = startLeft
-      ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.4
-      : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-  }
-
-  const pos = new THREE.Vector3(x, 0, z);
   let critter;
 
-  if (currentBiome === 'temperate') {
-    if (Math.random() < 0.5) {
-      critter = new BalloonSquirrel({ position: pos, heading, isBonus: true });
+  if (currentBiome === 'mountain' && Math.random() < 0.5) {
+    // Marmot: pops up behind snowy boulders!
+    const spots = forest.getPopUpSpots();
+    if (spots.length > 0) {
+      const sp = spots[Math.floor(Math.random() * spots.length)];
+      x = sp.x;
+      z = sp.z;
     } else {
-      critter = new BalloonHare({ position: pos, heading, isBonus: true });
+      x = (Math.random() - 0.5) * 6.0;
+      z = -6.0 - Math.random() * 4.0;
     }
-  } else if (currentBiome === 'tropical') {
-    if (Math.random() < 0.5) {
-      critter = new BalloonMonkey({ position: pos, heading, isBonus: true });
-    } else {
-      critter = new BalloonSnake({ position: pos, heading, isBonus: true });
-    }
+    heading = (Math.random() - 0.5) * 0.8;
+    critter = new BalloonMarmot({ position: new THREE.Vector3(x, 0, z), heading, isBonus: true });
   } else {
-    // mountain
-    if (Math.random() < 0.5) {
+    // All other critters (Squirrel, Rabbit/Hare, Monkey, Snake, Hawk):
+    // Spawn from dense edges (x = -5.8 or +5.8, or z = -11.5), heading inward!
+    const sideRoll = Math.random();
+    if (sideRoll < 0.45) {
+      x = -5.8;
+      z = -3.8 - Math.random() * 6.5;
+      heading = Math.PI * 0.5 + (Math.random() - 0.5) * 0.4; // inward +X
+    } else if (sideRoll < 0.9) {
+      x = 5.8;
+      z = -3.8 - Math.random() * 6.5;
+      heading = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4; // inward -X
+    } else {
+      x = (Math.random() - 0.5) * 7.0;
+      z = -11.4;
+      heading = (Math.random() - 0.5) * 0.6; // inward +Z
+    }
+
+    const pos = new THREE.Vector3(x, 0, z);
+
+    if (currentBiome === 'temperate') {
+      if (Math.random() < 0.5) {
+        critter = new BalloonSquirrel({ position: pos, heading, isBonus: true });
+      } else {
+        critter = new BalloonRabbit({ position: pos, heading, isBonus: true });
+      }
+    } else if (currentBiome === 'tropical') {
+      if (Math.random() < 0.5) {
+        critter = new BalloonMonkey({ position: pos, heading, isBonus: true });
+      } else {
+        critter = new BalloonSnake({ position: pos, heading, isBonus: true });
+      }
+    } else {
+      // mountain Hawk
       critter = new BalloonHawk({
-        position: new THREE.Vector3(x, 2.4 + Math.random() * 0.8, z),
+        position: new THREE.Vector3(x, 2.5 + Math.random() * 0.6, z),
         heading,
         isBonus: true,
       });
-    } else {
-      critter = new BalloonMarmot({ position: pos, heading, isBonus: true });
     }
   }
 
@@ -423,8 +433,9 @@ function clearAllAnimals() {
 
 // Initial gallery wildlife
 forest.setBiome('temperate');
+sound.setBiomeAmbience('temperate');
 for (let i = 0; i < TARGET_DEER_COUNT; i++) {
-  spawnDeer(false);
+  spawnDeer(true);
 }
 
 // --- Match Progression ---
@@ -454,15 +465,16 @@ function startRound(roundNum) {
     currentBiome = 'tropical';
     gameState = 'ROUND_2';
     roundHeader = 'R2 TROPICAL';
-    statusText = 'ROUND 2/3: HUNT JUNGLE STAGS! WATCH FOR HINDS!';
+    statusText = 'ROUND 2/3: HUNT JUNGLE BOARS! WATCH FOR SOWS!';
   } else {
     currentBiome = 'mountain';
     gameState = 'ROUND_3';
     roundHeader = 'R3 MOUNTAINS';
-    statusText = 'ROUND 3/3: HUNT BIGHORN RAMS! WATCH FOR EWES!';
+    statusText = 'ROUND 3/3: HUNT ALPINE IBEXES! WATCH FOR FEMALES!';
   }
 
   forest.setBiome(currentBiome);
+  sound.setBiomeAmbience(currentBiome);
   scoreboard.setTargetVisible(false);
   scoreboard.setData({
     round: roundHeader,
@@ -482,7 +494,7 @@ function startRound(roundNum) {
   sound.playStartFanfare();
 
   for (let i = 0; i < TARGET_DEER_COUNT; i++) {
-    spawnDeer(false);
+    spawnDeer(true);
   }
 }
 
@@ -493,13 +505,13 @@ function startBonus(roundNum) {
   bonusSpawnTimer = 0;
   clearAllAnimals();
 
-  let roundHeader = 'BONUS: SQUIRREL/HARE';
-  let statusText = 'BONUS ROUND: POP FAST SQUIRRELS & HARES! (+50)';
+  let roundHeader = 'BONUS: SQUIRREL/RABBIT';
+  let statusText = 'BONUS ROUND: POP FAST SQUIRRELS & RABBITS! (+50)';
 
   if (roundNum === 1) {
     gameState = 'BONUS_1';
-    roundHeader = 'BONUS: SQUIRREL/HARE';
-    statusText = 'BEAR DEFEATED! BONUS: POP FAST SQUIRRELS & HARES! (+50)';
+    roundHeader = 'BONUS: SQUIRREL/RABBIT';
+    statusText = 'BEAR DEFEATED! BONUS: POP FAST SQUIRRELS & RABBITS! (+50)';
   } else if (roundNum === 2) {
     gameState = 'BONUS_2';
     roundHeader = 'BONUS: MONKEY/SNAKE';
@@ -524,7 +536,7 @@ function startBonus(roundNum) {
 
   sound.playBonusDing();
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < TARGET_BONUS_CRITTERS; i++) {
     spawnBonusCritter();
   }
 }
@@ -595,7 +607,9 @@ function startBearAttack() {
 }
 
 function handleStartTargetHit(shooterPlayerId = 1) {
-  particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 24);
+  if (!scoreboard.isTargetActive()) return;
+  const targetPos = scoreboard.getTargetWorldPosition();
+  particles.spawnPopBurst(targetPos, 0xef233c, 24);
   sound.playBalloonPop(true);
 
   if (!network.isHost) return;
@@ -622,7 +636,8 @@ function executeFx(fx) {
   }
 
   if (fx.fxType === 'start_target') {
-    particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 24);
+    const burstPos = fx.point ? new THREE.Vector3(...fx.point) : scoreboard.getTargetWorldPosition();
+    particles.spawnPopBurst(burstPos, 0xef233c, 24);
     sound.playBalloonPop(true);
     return;
   }
@@ -686,13 +701,14 @@ function executeFx(fx) {
 function handleAuthoritativeShot(shot) {
   if (!network.isHost) return;
 
-  if (shot.hitStartTarget) {
+  if (shot.hitStartTarget && scoreboard.isTargetActive()) {
     handleStartTargetHit(shot.playerId);
+    const targetPos = scoreboard.getTargetWorldPosition();
     network.broadcast({
       type: 'fx',
       playerId: shot.playerId,
       fxType: 'start_target',
-      point: [0, 1.48, -2.4],
+      point: [targetPos.x, targetPos.y, targetPos.z],
       origin: shot.origin,
       hitPoint: shot.hitPoint,
     });
@@ -737,6 +753,14 @@ function handleAuthoritativeShot(shot) {
         const prefix = network.isMultiplayer ? `${cfg.label}: ` : '';
         const fullBonusText = `${prefix}${popData.bonusText}`;
 
+        const isFemaleKind = (
+          popData.kind === 'doe' ||
+          popData.kind === 'sow' ||
+          popData.kind === 'ibex_doe' ||
+          popData.kind === 'hind' ||
+          popData.kind === 'ewe'
+        );
+
         const fxPayload = {
           type: 'fx',
           playerId: shooterId,
@@ -744,7 +768,7 @@ function handleAuthoritativeShot(shot) {
           point: [popData.position.x, popData.position.y, popData.position.z],
           color: popData.color,
           text: fullBonusText,
-          textColor: (popData.kind === 'doe' || popData.kind === 'hind' || popData.kind === 'ewe') ? '#ef4444' : cfg.colorCss,
+          textColor: isFemaleKind ? '#ef4444' : cfg.colorCss,
           origin: shot.origin,
           hitPoint: shot.hitPoint,
           isBuck: popData.isBuck,
@@ -755,6 +779,11 @@ function handleAuthoritativeShot(shot) {
 
         executeFx(fxPayload);
         network.broadcast(fxPayload);
+
+        // Immediate replacement if bonus critter was popped to keep clearing lively!
+        if (isBonusRound && popData.isBonus) {
+          spawnBonusCritter();
+        }
 
         // Boss defeated -> Transition to corresponding Bonus round!
         if (isBossKind && popData.isFatal) {
@@ -801,7 +830,7 @@ function handleShot() {
       playerId: network.playerId,
       targetId: (hit && hit.type === 'animal' && hit.animal) ? hit.animal.networkId : null,
       part: hit ? hit.part : null,
-      hitStartTarget: Boolean(hit && hit.type === 'start_target'),
+      hitStartTarget: Boolean(hit && hit.type === 'start_target' && scoreboard.isTargetActive()),
       origin: originArr,
       hitPoint: hitPointArr,
     });
@@ -813,7 +842,7 @@ function handleShot() {
     playerId: 1,
     targetId: (hit && hit.type === 'animal' && hit.animal) ? hit.animal.networkId : null,
     part: hit ? hit.part : null,
-    hitStartTarget: Boolean(hit && hit.type === 'start_target'),
+    hitStartTarget: Boolean(hit && hit.type === 'start_target' && scoreboard.isTargetActive()),
     origin: originArr,
     hitPoint: hitPointArr,
   });
@@ -931,7 +960,7 @@ function applyHostSnapshot(data) {
           initialState: e.state,
           biome: 'temperate',
         });
-      } else if (e.kind === 'stag' || e.kind === 'hind') {
+      } else if (e.kind === 'boar' || e.kind === 'sow' || e.kind === 'stag' || e.kind === 'hind') {
         a = new BalloonDeer({
           isBuck: e.isBuck,
           position: new THREE.Vector3(e.x, e.y, e.z),
@@ -940,7 +969,7 @@ function applyHostSnapshot(data) {
           initialState: e.state,
           biome: 'tropical',
         });
-      } else if (e.kind === 'ram' || e.kind === 'ewe') {
+      } else if (e.kind === 'ibex' || e.kind === 'ibex_doe' || e.kind === 'ram' || e.kind === 'ewe') {
         a = new BalloonDeer({
           isBuck: e.isBuck,
           position: new THREE.Vector3(e.x, e.y, e.z),
@@ -1464,7 +1493,7 @@ renderer.setAnimationLoop(() => {
     } else if (isBonusRound) {
       bonusSpawnTimer += dt;
       const activeCritterCount = animals.filter((a) => a.isAlive).length;
-      if (bonusSpawnTimer > 0.4 && activeCritterCount < TARGET_BONUS_CRITTERS) {
+      if (bonusSpawnTimer > 0.25 && activeCritterCount < TARGET_BONUS_CRITTERS) {
         spawnBonusCritter();
         bonusSpawnTimer = 0;
       }
@@ -1476,6 +1505,10 @@ renderer.setAnimationLoop(() => {
       if (!a.isAlive) {
         a.destroy(scene);
         animals.splice(i, 1);
+        // If bonus round critter expired or was removed, spawn replacement immediately
+        if (isBonusRound && animals.filter((x) => x.isAlive).length < TARGET_BONUS_CRITTERS) {
+          spawnBonusCritter();
+        }
       }
     }
 
