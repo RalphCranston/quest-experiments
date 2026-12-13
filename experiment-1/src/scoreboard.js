@@ -59,6 +59,7 @@ export class Scoreboard {
     this.playerPops = { 1: 0, 2: 0, 3: 0 };
 
     this.lastRenderTime = 0;
+    this.lastFlashTime = 0;
     this.needsRedraw = true;
     this.render();
   }
@@ -101,11 +102,11 @@ export class Scoreboard {
     this.targetGroup.position.set(0, 1.48, -2.4);
     this.scene.add(this.targetGroup);
 
-    // Target balloon materials
-    const redMat = new THREE.MeshPhysicalMaterial({ color: 0xef233c, roughness: 0.12, clearcoat: 1.0 });
-    const yellowMat = new THREE.MeshPhysicalMaterial({ color: 0xffd166, roughness: 0.12, clearcoat: 1.0 });
-    const blueMat = new THREE.MeshPhysicalMaterial({ color: 0x118ab2, roughness: 0.12, clearcoat: 1.0 });
-    const whiteMat = new THREE.MeshPhysicalMaterial({ color: 0xfffcf2, roughness: 0.12, clearcoat: 1.0 });
+    // Target balloon materials (Fast glossy MeshPhongMaterial)
+    const redMat = new THREE.MeshPhongMaterial({ color: 0xef233c, shininess: 105, specular: 0x666666 });
+    const yellowMat = new THREE.MeshPhongMaterial({ color: 0xffd166, shininess: 105, specular: 0x666666 });
+    const blueMat = new THREE.MeshPhongMaterial({ color: 0x118ab2, shininess: 105, specular: 0x666666 });
+    const whiteMat = new THREE.MeshPhongMaterial({ color: 0xfffcf2, shininess: 105, specular: 0x666666 });
 
     // Concentric Balloon Rings
     const rOuter = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.045, 12, 32), redMat);
@@ -181,6 +182,7 @@ export class Scoreboard {
 
   setTargetVisible(visible, label = 'SHOOT FOR NEXT ROUND!') {
     this.targetGroup.visible = visible;
+    this.targetLabel = label;
     if (visible) {
       this.updateTargetLabel(label);
     }
@@ -292,8 +294,18 @@ export class Scoreboard {
     // Sub-header Row: ROUND / ROOM CODE / HIGH SCORE
     ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#94a3b8';
     const roundLabel = typeof this.round === 'string' ? this.round : `ROUND: ${this.round}/3`;
+    const isBossAttack =
+      roundLabel === 'GRIZZLY ATTACK!' ||
+      roundLabel === 'GORILLA ATTACK!' ||
+      roundLabel === 'YETI ATTACK!' ||
+      roundLabel.includes('ATTACK');
+    if (isBossAttack) {
+      ctx.fillStyle = '#ef4444';
+      ctx.font = '900 26px "Impact", -apple-system, sans-serif';
+    } else {
+      ctx.fillStyle = '#94a3b8';
+    }
     ctx.fillText(roundLabel, 48, 124);
 
     // Center Timer Badge in Sub-header (only when in multiplayer)
@@ -490,9 +502,13 @@ export class Scoreboard {
       this.targetGroup.rotation.y = Math.sin(t * 0.8) * 0.15;
     }
 
-    // Check if time is ticking down or flashing under 10s
-    if (this.timeLeft <= 10 && this.timeLeft > 0) {
-      this.render(); // update flash
+    // Throttle under-10s flash redraws to 4 Hz (every 0.25s) instead of redrawing every frame!
+    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+    const isFlashing = this.timeLeft <= 10 && this.timeLeft > 0;
+
+    if (isFlashing && (now - this.lastFlashTime >= 0.25)) {
+      this.lastFlashTime = now;
+      this.render();
     } else if (this.needsRedraw) {
       this.render();
     }

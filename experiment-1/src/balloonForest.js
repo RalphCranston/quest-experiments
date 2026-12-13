@@ -1,222 +1,146 @@
 import * as THREE from 'three';
 
-// Procedural Dense Pacific Northwest Balloon Forest:
-// Opaque curved woodland portal enclosure + overhead canopy cap (z <= -1.6) preventing AR passthrough bleed,
-// muted realistic woodland latex colors (deep pine, spruce, olive moss, sage, dark cedar, slate boulders, dark brook),
-// layered balloon pine & deciduous trees extending far into the distance (z = -4 to -25, x = -14 to +14),
-// 7 sturdy playable clearing trees for deer cover, and exported tree spawn spots.
+// Low-segment shared geometries for Quest 3 mobile VR performance (< 20 draw calls, < 45k tris per biome)
+const unitSphere = new THREE.SphereGeometry(1, 7, 6);
+const unitCapsule = new THREE.CapsuleGeometry(1, 1, 4, 6);
+const unitCone = new THREE.ConeGeometry(1, 1, 6);
 
+// Helper to build an InstancedMesh from a list of transformation matrices
+function createInstancedMesh(geometry, material, transforms) {
+  const count = transforms.length;
+  const inst = new THREE.InstancedMesh(geometry, material, Math.max(1, count));
+  const dummy = new THREE.Object3D();
+
+  transforms.forEach((t, i) => {
+    dummy.position.set(t.x || 0, t.y || 0, t.z || 0);
+    dummy.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
+    dummy.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+  });
+
+  inst.instanceMatrix.needsUpdate = true;
+  return inst;
+}
+
+/**
+ * BalloonForest: 3 High-Performance Instanced Biomes + Panoramic Backdrops
+ * - 'temperate': Pacific Northwest conifer forest (#526158 fog, ./backdrops/temperate.jpg)
+ * - 'tropical': Lush misty rainforest (#355245 fog, ./backdrops/tropical.jpg)
+ * - 'mountain': High alpine snowy wilderness (#94a3b8 fog, ./backdrops/mountain.jpg)
+ *
+ * Opaque curved AR cyclorama backdrop strictly behind z <= -1.6 (keeping player's half z > -1.6 passthrough).
+ * Fast glossy MeshPhongMaterial({ shininess: 105, specular: 0x666666 }) throughout.
+ */
 export class BalloonForest {
   constructor(scene) {
     this.scene = scene;
     this.group = new THREE.Group();
     this.scene.add(this.group);
 
-    this.obstacles = []; // { x, z, radius } for deer steering
-    this.treeSpawnSpots = []; // { x, z } behind sturdy trees for deer to emerge from cover
-    this.popUpSpots = []; // { x, z } behind cover islands / logs for pop-up critters
-    this.swayingItems = [];
+    this.activeBiome = 'temperate';
+    this.obstacles = [];
+    this.treeSpawnSpots = [];
+    this.popUpSpots = [];
     this.wisps = [];
 
-    // Muted, Realistic Pacific Northwest & Autumn Woodland Latex Materials
+    // 1. Shared Materials (Fast glossy MeshPhongMaterial)
     this.materials = {
-      // Bark & Wood
-      trunk: new THREE.MeshPhysicalMaterial({
-        color: 0x3b2a1e, // dark cedar bark
-        roughness: 0.22,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.12,
-      }),
-      darkCedar: new THREE.MeshPhysicalMaterial({
-        color: 0x4c3728,
-        roughness: 0.24,
-        clearcoat: 0.8,
-      }),
-      logBrown: new THREE.MeshPhysicalMaterial({
-        color: 0x3b2a1e,
-        roughness: 0.26,
-        clearcoat: 0.75,
-      }),
+      // Wood / Bark
+      cedarTrunk: new THREE.MeshPhongMaterial({ color: 0x3b2a1e, shininess: 105, specular: 0x666666 }),
+      palmTrunk: new THREE.MeshPhongMaterial({ color: 0x5c4033, shininess: 105, specular: 0x666666 }),
+      darkBark: new THREE.MeshPhongMaterial({ color: 0x2b1d14, shininess: 105, specular: 0x666666 }),
+      fallenLog: new THREE.MeshPhongMaterial({ color: 0x3d2b1f, shininess: 90, specular: 0x555555 }),
 
-      // Needles & Foliage
-      deepPine: new THREE.MeshPhysicalMaterial({
-        color: 0x1e3324, // deep pine
-        roughness: 0.16,
-        clearcoat: 0.95,
-        clearcoatRoughness: 0.1,
-      }),
-      spruce: new THREE.MeshPhysicalMaterial({
-        color: 0x2a402f, // spruce
-        roughness: 0.16,
-        clearcoat: 0.95,
-        clearcoatRoughness: 0.1,
-      }),
-      oliveMoss: new THREE.MeshPhysicalMaterial({
-        color: 0x3d4f34, // olive moss
-        roughness: 0.16,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.1,
-      }),
-      mutedSage: new THREE.MeshPhysicalMaterial({
-        color: 0x4f5f47, // muted sage
-        roughness: 0.18,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.12,
-      }),
-      russetFern: new THREE.MeshPhysicalMaterial({
-        color: 0x6d5336, // muted russet
-        roughness: 0.18,
-        clearcoat: 0.85,
-      }),
-      ochreFoliage: new THREE.MeshPhysicalMaterial({
-        color: 0x754a2b, // muted ochre fallen foliage
-        roughness: 0.18,
-        clearcoat: 0.85,
-      }),
+      // Foliage / Needles
+      deepPine: new THREE.MeshPhongMaterial({ color: 0x1e3324, shininess: 105, specular: 0x666666 }),
+      sprucePine: new THREE.MeshPhongMaterial({ color: 0x2a402f, shininess: 105, specular: 0x666666 }),
+      frostPine: new THREE.MeshPhongMaterial({ color: 0x607d8b, shininess: 105, specular: 0x777777 }),
+      jungleFrond: new THREE.MeshPhongMaterial({ color: 0x15803d, shininess: 105, specular: 0x666666 }),
+      jungleCanopy: new THREE.MeshPhongMaterial({ color: 0x0f5132, shininess: 105, specular: 0x666666 }),
+      mossFern: new THREE.MeshPhongMaterial({ color: 0x3d5a2b, shininess: 95, specular: 0x555555 }),
+      jungleVine: new THREE.MeshPhongMaterial({ color: 0x14532d, shininess: 105, specular: 0x666666 }),
 
-      // Ground, Water & Stone
-      slateBoulder: new THREE.MeshPhysicalMaterial({
-        color: 0x4a5256, // weathered slate boulder
-        roughness: 0.25,
-        clearcoat: 0.8,
-      }),
-      darkBrook: new THREE.MeshPhysicalMaterial({
-        color: 0x2c444a, // muted dark brook water
-        roughness: 0.1,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
+      // Rocks / Boulders / Snow
+      slateRock: new THREE.MeshPhongMaterial({ color: 0x4a5256, shininess: 95, specular: 0x666666 }),
+      mossyRock: new THREE.MeshPhongMaterial({ color: 0x3d4b38, shininess: 95, specular: 0x666666 }),
+      graniteBoulder: new THREE.MeshPhongMaterial({ color: 0x64748b, shininess: 90, specular: 0x666666 }),
+      snowCap: new THREE.MeshPhongMaterial({ color: 0xf1f5f9, shininess: 110, specular: 0x888888 }),
+      creekWater: new THREE.MeshPhongMaterial({
+        color: 0x115e59,
+        shininess: 120,
+        specular: 0x99f6e4,
         transparent: true,
         opacity: 0.85,
       }),
-      cattailBrown: new THREE.MeshPhysicalMaterial({
-        color: 0x4a3425,
-        roughness: 0.28,
-        clearcoat: 0.65,
-      }),
-      grassFloor: new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.78,
-        metalness: 0.03,
-      }),
 
-      // Subtle Pale Woodland Wildflowers (no neon!)
-      wildflowerCream: new THREE.MeshPhysicalMaterial({
-        color: 0xf1f2eb,
-        roughness: 0.15,
-        clearcoat: 0.95,
-      }),
-      wildflowerPaleBlue: new THREE.MeshPhysicalMaterial({
-        color: 0xb0bec5,
-        roughness: 0.15,
-        clearcoat: 0.95,
-      }),
-      wildflowerMutedGold: new THREE.MeshPhysicalMaterial({
-        color: 0xc5a880,
-        roughness: 0.15,
-        clearcoat: 0.95,
-      }),
+      // Ground Floors
+      temperateFloor: new THREE.MeshStandardMaterial({ color: 0x24301d, roughness: 0.8, metalness: 0.05 }),
+      tropicalFloor: new THREE.MeshStandardMaterial({ color: 0x1b2d21, roughness: 0.8, metalness: 0.05 }),
+      mountainFloor: new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.7, metalness: 0.08 }),
 
-      // Faint Woodland Spore Wisps
-      sporeGlow: new THREE.MeshBasicMaterial({
-        color: 0xdfe6e9,
-        transparent: true,
-        opacity: 0.45,
-      }),
+      // Wisps
+      sporeGlow: new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.4 }),
     };
 
-    // Shared Geometries for Quest 3 performance
-    this.geometries = {
-      pinchSphere: new THREE.SphereGeometry(0.12, 8, 8),
-      trunkSeg: new THREE.CapsuleGeometry(0.1, 0.32, 6, 8),
-      bushSphere: new THREE.SphereGeometry(1.0, 8, 8),
-      petalSphere: new THREE.SphereGeometry(0.028, 6, 6),
-      bladeCone: new THREE.ConeGeometry(0.025, 0.22, 5),
+    // 2. Safe Texture Loading (guarded cleanly for headless environments)
+    const hasDOM = typeof document !== 'undefined' && typeof Image !== 'undefined';
+    const loader = hasDOM ? new THREE.TextureLoader() : null;
+    const loadTex = (url) => {
+      if (!loader) return new THREE.Texture();
+      const tex = loader.load(url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      return tex;
     };
 
-    // Sky group: Full 360 sky dome (hidden in AR mode)
-    this.skyGroup = new THREE.Group();
-    this.group.add(this.skyGroup);
+    this.backdropTextures = {
+      temperate: loadTex('./backdrops/temperate.jpg'),
+      tropical: loadTex('./backdrops/tropical.jpg'),
+      mountain: loadTex('./backdrops/mountain.jpg'),
+    };
 
-    // Portal group: Opaque woodland cyclorama + canopy cap (ALWAYS visible in AR, VR, and Desktop)
+    // 3. Portal Enclosure & Curved Cyclorama (z <= -1.6)
     this.portalGroup = new THREE.Group();
     this.group.add(this.portalGroup);
 
+    this.skyGroup = new THREE.Group();
+    this.group.add(this.skyGroup);
+
     this._buildPortalBackdrop();
-    this._buildFloor();
-    this._buildBrook();
-    this._buildTrees();
-    this._buildCoverIslands();
-    this._buildLogs();
-    this._buildGrassTuftsAndFlowers();
-    this._buildWoodlandWisps();
-    this._buildDuskSky();
+    this._buildOuterSky();
+
+    // 4. Biome Groups & Instanced Meshes
+    this.biomeGroups = {
+      temperate: new THREE.Group(),
+      tropical: new THREE.Group(),
+      mountain: new THREE.Group(),
+    };
+    this.portalGroup.add(this.biomeGroups.temperate);
+    this.portalGroup.add(this.biomeGroups.tropical);
+    this.portalGroup.add(this.biomeGroups.mountain);
+
+    this.biomeData = {
+      temperate: { fogColor: 0x526158, fogDensity: 0.042, obstacles: [], treeSpawnSpots: [], popUpSpots: [] },
+      tropical: { fogColor: 0x355245, fogDensity: 0.045, obstacles: [], treeSpawnSpots: [], popUpSpots: [] },
+      mountain: { fogColor: 0x94a3b8, fogDensity: 0.038, obstacles: [], treeSpawnSpots: [], popUpSpots: [] },
+    };
+
+    this._buildTemperateBiome();
+    this._buildTropicalBiome();
+    this._buildMountainBiome();
+
+    this._buildSporeWisps();
+
+    // Initialize to temperate
+    this.setBiome('temperate');
   }
 
-  getObstacles() {
-    return this.obstacles;
-  }
-
-  getTreeSpawnSpots() {
-    return this.treeSpawnSpots;
-  }
-
-  getPopUpSpots() {
-    return this.popUpSpots;
-  }
-
-  // --- Opaque Woodland Portal Enclosure (CRITICAL AR FIX: strictly z <= -1.6) ---
+  // --- Opaque Curved AR Cyclorama Backdrop (strictly z <= -1.6) ---
   _buildPortalBackdrop() {
-    // 1. Procedural misty woodland canvas texture:
-    // Layered misty distant pine silhouettes fading into pale overcast/dawn woodland fog (#7b8a82 -> #4a5a51 -> #27342b)
-    const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
-
-    // Vertical misty fog gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0.0, '#7b8a82'); // pale overcast/dawn woodland fog
-    grad.addColorStop(0.45, '#4a5a51'); // misty spruce mid-tone
-    grad.addColorStop(0.85, '#27342b'); // deep shadow pine
-    grad.addColorStop(1.0, '#1a241c'); // ground shadow
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 1024, 512);
-
-    // Far Layer: Distant ghostly pine tree silhouettes (soft mist haze)
-    ctx.fillStyle = 'rgba(78, 98, 87, 0.45)';
-    this._drawMistyPineLayer(ctx, 1024, 260, 90, 48);
-
-    // Mid Layer: Intermediate pine & spruce silhouettes
-    ctx.fillStyle = 'rgba(50, 68, 56, 0.65)';
-    this._drawMistyPineLayer(ctx, 1024, 320, 110, 36);
-
-    // Near Layer: Darker pine forest silhouettes
-    ctx.fillStyle = 'rgba(32, 46, 36, 0.88)';
-    this._drawMistyPineLayer(ctx, 1024, 380, 130, 24);
-
-    // Bottom mist bleed
-    const mistGrad = ctx.createLinearGradient(0, 360, 0, 512);
-    mistGrad.addColorStop(0.0, 'rgba(74, 90, 81, 0.0)');
-    mistGrad.addColorStop(0.65, 'rgba(50, 64, 55, 0.55)');
-    mistGrad.addColorStop(1.0, 'rgba(27, 36, 28, 0.95)');
-    ctx.fillStyle = mistGrad;
-    ctx.fillRect(0, 360, 1024, 152);
-
-    const backdropTex = new THREE.CanvasTexture(canvas);
-    backdropTex.wrapS = THREE.ClampToEdgeWrapping;
-    backdropTex.wrapT = THREE.ClampToEdgeWrapping;
-
-    const backdropMat = new THREE.MeshBasicMaterial({
-      map: backdropTex,
-      side: THREE.DoubleSide,
-      depthWrite: true,
-      fog: true,
-    });
-
-    // 2. Curved Cyclorama Backdrop Wall:
-    // Wraps from left x = -15 around back z = -26 to right x = +15, rising from y = -0.5 to y = 14
-    const uSegments = 40;
-    const vSegments = 16;
+    const uSegments = 32;
+    const vSegments = 12;
     const geom = new THREE.BufferGeometry();
     const positions = [];
     const uvs = [];
@@ -231,12 +155,10 @@ export class BalloonForest {
 
       for (let i = 0; i <= uSegments; i++) {
         const u = i / uSegments;
-        const angle = u * Math.PI; // 0 to PI
+        const angle = u * Math.PI;
 
-        // x from -15 (u=0) to +15 (u=1)
         const x = -15.0 * Math.cos(angle);
-        // z from -1.6 (u=0, angle=0) to -26 (u=0.5, angle=PI/2) to -1.6 (u=1, angle=PI)
-        const z = -1.6 - 24.4 * Math.sin(angle);
+        const z = -1.6 - 24.4 * Math.sin(angle); // strictly z <= -1.6
 
         positions.push(x, y, z);
         uvs.push(u, 1.0 - v);
@@ -260,16 +182,20 @@ export class BalloonForest {
     geom.setIndex(indices);
     geom.computeVertexNormals();
 
-    const cycloramaMesh = new THREE.Mesh(geom, backdropMat);
-    this.portalGroup.add(cycloramaMesh);
+    this.cycloramaMat = new THREE.MeshBasicMaterial({
+      map: this.backdropTextures.temperate,
+      side: THREE.DoubleSide,
+      depthWrite: true,
+      fog: true,
+    });
+    this.cycloramaMesh = new THREE.Mesh(geom, this.cycloramaMat);
+    this.portalGroup.add(this.cycloramaMesh);
 
-    // 3. Overhead Misty Sky/Canopy Cap at y = 14.0 (strictly z <= -1.6)
-    // Completely caps the top so looking upward inside the forest is opaque mist
+    // Overhead Sky/Canopy Cap at y = 14.0 (strictly z <= -1.6)
     const capGeom = new THREE.BufferGeometry();
     const capPos = [];
     const capIndices = [];
 
-    // Center point of cap
     capPos.push(0, maxY, -13.8);
 
     for (let i = 0; i <= uSegments; i++) {
@@ -279,12 +205,9 @@ export class BalloonForest {
       const z = -1.6 - 24.4 * Math.sin(angle);
       capPos.push(x, maxY, z);
 
-      if (i > 0) {
-        capIndices.push(0, i, i + 1);
-      }
+      if (i > 0) capIndices.push(0, i, i + 1);
     }
 
-    // Straight front edge at z = -1.6 connecting left (x=-15) and right (x=+15)
     capPos.push(0, maxY, -1.6);
     const frontCenterIdx = uSegments + 2;
     for (let i = 1; i <= uSegments; i++) {
@@ -295,556 +218,444 @@ export class BalloonForest {
     capGeom.setIndex(capIndices);
     capGeom.computeVertexNormals();
 
-    const capMat = new THREE.MeshBasicMaterial({
-      color: 0x7b8a82, // matches top fog color
+    this.capMat = new THREE.MeshBasicMaterial({
+      color: 0x526158,
       side: THREE.DoubleSide,
       depthWrite: true,
       fog: true,
     });
-    const capMesh = new THREE.Mesh(capGeom, capMat);
-    this.portalGroup.add(capMesh);
+    this.capMesh = new THREE.Mesh(capGeom, this.capMat);
+    this.portalGroup.add(this.capMesh);
   }
 
-  _drawMistyPineLayer(ctx, width, baselineY, treeHeight, count) {
-    const step = width / count;
-    for (let i = 0; i < count; i++) {
-      const cx = i * step + (Math.random() - 0.5) * (step * 0.7);
-      const h = treeHeight * (0.8 + Math.random() * 0.45);
-      const halfW = (h * 0.35);
+  // --- Outer 360 Sky Dome (Hidden in AR mode) ---
+  _buildOuterSky() {
+    const skyGeom = new THREE.SphereGeometry(45, 20, 14);
+    skyGeom.scale(-1, 1, 1);
 
-      ctx.beginPath();
-      ctx.moveTo(cx, baselineY - h);
-      ctx.lineTo(cx + halfW * 0.6, baselineY - h * 0.55);
-      ctx.lineTo(cx + halfW * 0.45, baselineY - h * 0.52);
-      ctx.lineTo(cx + halfW * 0.85, baselineY - h * 0.22);
-      ctx.lineTo(cx + halfW * 0.6, baselineY - h * 0.2);
-      ctx.lineTo(cx + halfW, baselineY);
-      ctx.lineTo(cx - halfW, baselineY);
-      ctx.lineTo(cx - halfW * 0.6, baselineY - h * 0.2);
-      ctx.lineTo(cx - halfW * 0.85, baselineY - h * 0.22);
-      ctx.lineTo(cx - halfW * 0.45, baselineY - h * 0.52);
-      ctx.lineTo(cx - halfW * 0.6, baselineY - h * 0.55);
-      ctx.closePath();
-      ctx.fill();
+    const skyMat = new THREE.MeshBasicMaterial({ color: 0x1b262c, depthWrite: false });
+    this.skyMesh = new THREE.Mesh(skyGeom, skyMat);
+    this.skyGroup.add(this.skyMesh);
+
+    // Subtle starfield
+    const starCount = 80;
+    const starGeom = new THREE.BufferGeometry();
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = Math.random();
+      const v = Math.random() * 0.4;
+      const theta = u * 2.0 * Math.PI;
+      const phi = Math.acos(2.0 * v - 1.0);
+      const r = 42;
+      starPos[i * 3 + 0] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
     }
+    starGeom.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xf1f5f9, size: 0.18, transparent: true, opacity: 0.7 });
+    this.skyGroup.add(new THREE.Points(starGeom, starMat));
   }
 
-  // --- Extended Clearing Floor: x = [-16, 16], z = [-1.6, -28] ---
-  _buildFloor() {
-    // Spans 32m wide, 26.4m deep strictly behind z = -1.6
-    const floorWidth = 32.0;
-    const floorDepth = 26.4;
-    const floorGeom = new THREE.PlaneGeometry(floorWidth, floorDepth, 48, 40);
-    floorGeom.rotateX(-Math.PI / 2);
+  // --- 1. TEMPERATE BIOME (Muted Pacific Northwest Conifer Forest) ---
+  _buildTemperateBiome() {
+    const group = this.biomeGroups.temperate;
+    const data = this.biomeData.temperate;
 
-    const pos = floorGeom.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const centerColor = new THREE.Color(0x2a3625); // earthy mossy forest floor
-    const midColor = new THREE.Color(0x212b1d);
-    const edgeColor = new THREE.Color(0x1b2418); // deep border loam
-    const tempColor = new THREE.Color();
+    // Floor (z = -1.6 to -28)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 26.4, 16, 16), this.materials.temperateFloor);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, -14.8);
+    group.add(floor);
 
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const localZ = pos.getZ(i);
-      const worldZ = localZ - 14.8; // center is at z = -14.8, ranges z = -1.6 to -28.0
-
-      const edgeDistX = Math.abs(x) / 16.0;
-      const edgeDistZ = Math.max(0, (worldZ + 1.6) / -26.4);
-
-      let y = Math.sin(x * 0.6) * Math.cos(worldZ * 0.4) * 0.045;
-      if (edgeDistX > 0.65) {
-        y += Math.pow((edgeDistX - 0.65) / 0.35, 2) * 0.65;
-      }
-      if (edgeDistZ > 0.72) {
-        y += Math.pow((edgeDistZ - 0.72) / 0.28, 2) * 0.85;
-      }
-      pos.setY(i, y);
-
-      // Blend subtle moss variations
-      const radialFactor = Math.min(1.0, Math.hypot(x / 12.0, (worldZ + 12.0) / 12.0));
-      if (radialFactor < 0.5) {
-        tempColor.lerpColors(centerColor, midColor, radialFactor / 0.5);
-      } else {
-        tempColor.lerpColors(midColor, edgeColor, (radialFactor - 0.5) / 0.5);
-      }
-      colors[i * 3 + 0] = tempColor.r;
-      colors[i * 3 + 1] = tempColor.g;
-      colors[i * 3 + 2] = tempColor.b;
-    }
-
-    floorGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    floorGeom.computeVertexNormals();
-
-    const floorMesh = new THREE.Mesh(floorGeom, this.materials.grassFloor);
-    floorMesh.position.set(0, 0, -14.8);
-    floorMesh.receiveShadow = true;
-    this.group.add(floorMesh);
-  }
-
-  // --- Winding Muted Brook (z ≈ -7.4 to -8.6) ---
-  _buildBrook() {
-    const brookGroup = new THREE.Group();
-    this.group.add(brookGroup);
-
-    const points = [];
-    for (let i = 0; i <= 24; i++) {
-      const t = i / 24;
-      const x = -13.5 + t * 27.0;
-      const z = -8.0 + Math.sin(t * Math.PI * 2.4) * 0.75;
-      points.push(new THREE.Vector3(x, 0.03, z));
-    }
-
-    const curve = new THREE.CatmullRomCurve3(points);
-    const tubeGeom = new THREE.TubeGeometry(curve, 44, 0.44, 10, false);
-    tubeGeom.scale(1, 0.14, 1.35);
-    const brookMesh = new THREE.Mesh(tubeGeom, this.materials.darkBrook);
-    brookMesh.position.y = 0.015;
-    brookGroup.add(brookMesh);
-
-    // Weathered slate pebbles & bank reeds
-    const pebbleGeom = new THREE.SphereGeometry(0.15, 8, 6);
-    pebbleGeom.scale(1.2, 0.45, 1.0);
-
-    for (let i = 1; i < 23; i += 2) {
-      const pt = curve.getPoint(i / 24);
-      const side = i % 4 === 1 ? 1 : -1;
-
-      const pebble = new THREE.Mesh(pebbleGeom, this.materials.slateBoulder);
-      pebble.position.set(pt.x + (Math.random() - 0.5) * 0.2, 0.04, pt.z + side * 0.48);
-      brookGroup.add(pebble);
-
-      // Reeds
-      if (i % 4 === 3) {
-        const reedGroup = new THREE.Group();
-        reedGroup.position.set(pt.x + 0.15, 0, pt.z + side * 0.58);
-        for (let r = 0; r < 2; r++) {
-          const stalk = new THREE.Mesh(
-            new THREE.CapsuleGeometry(0.012, 0.45, 4, 6),
-            this.materials.oliveMoss
-          );
-          stalk.position.set(r * 0.07, 0.24, r * 0.04);
-          stalk.rotation.z = (r - 0.5) * 0.12;
-          reedGroup.add(stalk);
-
-          const head = new THREE.Mesh(
-            new THREE.CapsuleGeometry(0.024, 0.09, 6, 8),
-            this.materials.cattailBrown
-          );
-          head.position.set(r * 0.07, 0.42, r * 0.04);
-          reedGroup.add(head);
-        }
-        brookGroup.add(reedGroup);
-        this.swayingItems.push({ mesh: reedGroup, phase: i * 0.7, amp: 0.045 });
-      }
-    }
-  }
-
-  // --- Dense Multi-Layered Balloon Trees Extending to z = -25 and x = [-14, 14] ---
-  _buildTrees() {
-    // 1. Sturdy Playable Foreground & Midground Clearing Trees (6-8 trees inside clearing)
-    // Allows deer to spawn hidden behind trunks and weave through them
-    const clearingTrees = [
-      { x: -3.8, z: -5.2, scale: 1.15, type: 'pine', isPlayable: true },
-      { x: -1.4, z: -7.8, scale: 1.25, type: 'deciduous', isPlayable: true },
-      { x: 1.8, z: -6.4, scale: 1.2, type: 'pine', isPlayable: true },
-      { x: 3.9, z: -5.5, scale: 1.15, type: 'deciduous', isPlayable: true },
-      { x: -2.6, z: -10.5, scale: 1.3, type: 'pine', isPlayable: true },
-      { x: 2.5, z: -10.2, scale: 1.3, type: 'deciduous', isPlayable: true },
-      { x: 0.3, z: -11.5, scale: 1.35, type: 'pine', isPlayable: true },
+    // Playable clearing trees (~6 trees for deer to emerge from cover)
+    const playableTrees = [
+      { x: -3.8, z: -5.4, h: 4.8, r: 0.28 },
+      { x: -1.4, z: -8.0, h: 5.4, r: 0.32 },
+      { x: 2.2, z: -6.4, h: 5.0, r: 0.3 },
+      { x: 4.2, z: -9.2, h: 5.6, r: 0.34 },
+      { x: -3.2, z: -11.4, h: 5.2, r: 0.32 },
+      { x: 1.6, z: -11.6, h: 5.5, r: 0.34 },
     ];
 
-    // 2. Dense Deep Background Forest Layers (z = -14 to -25, x = -13 to +13)
-    const backgroundTrees = [
-      // Deep layer 1 (z = -23 to -25)
-      { x: -12.5, z: -24.5, scale: 2.0, type: 'pine' },
-      { x: -9.8, z: -25.0, scale: 2.2, type: 'pine' },
-      { x: -7.2, z: -24.2, scale: 2.1, type: 'deciduous' },
-      { x: -4.5, z: -25.2, scale: 2.3, type: 'pine' },
-      { x: -1.8, z: -24.6, scale: 2.2, type: 'pine' },
-      { x: 1.2, z: -25.0, scale: 2.3, type: 'deciduous' },
-      { x: 4.0, z: -24.4, scale: 2.1, type: 'pine' },
-      { x: 6.8, z: -25.1, scale: 2.2, type: 'pine' },
-      { x: 9.5, z: -24.3, scale: 2.1, type: 'deciduous' },
-      { x: 12.2, z: -24.8, scale: 2.0, type: 'pine' },
+    playableTrees.forEach((t) => {
+      data.obstacles.push({ x: t.x, z: t.z, radius: 0.7 });
+      data.treeSpawnSpots.push({ x: t.x, z: t.z - 0.75 });
+    });
 
-      // Deep layer 2 (z = -19 to -22)
-      { x: -11.2, z: -21.0, scale: 1.8, type: 'pine' },
-      { x: -8.5, z: -20.5, scale: 1.9, type: 'deciduous' },
-      { x: -5.8, z: -21.5, scale: 1.85, type: 'pine' },
-      { x: -3.0, z: -20.2, scale: 1.95, type: 'pine' },
-      { x: -0.2, z: -21.2, scale: 1.8, type: 'deciduous' },
-      { x: 2.8, z: -20.8, scale: 1.9, type: 'pine' },
-      { x: 5.5, z: -21.4, scale: 1.85, type: 'deciduous' },
-      { x: 8.2, z: -20.6, scale: 1.9, type: 'pine' },
-      { x: 11.0, z: -21.2, scale: 1.8, type: 'pine' },
-
-      // Deep layer 3 (z = -15 to -18)
-      { x: -9.5, z: -17.2, scale: 1.65, type: 'pine' },
-      { x: -7.0, z: -16.5, scale: 1.7, type: 'deciduous' },
-      { x: -4.8, z: -17.5, scale: 1.75, type: 'pine' },
-      { x: -2.2, z: -16.8, scale: 1.6, type: 'deciduous' },
-      { x: 0.5, z: -17.4, scale: 1.7, type: 'pine' },
-      { x: 3.2, z: -16.6, scale: 1.65, type: 'deciduous' },
-      { x: 6.0, z: -17.2, scale: 1.7, type: 'pine' },
-      { x: 8.5, z: -16.8, scale: 1.65, type: 'pine' },
-
-      // Row at z = -13.5 to -15.0
-      { x: -8.0, z: -14.2, scale: 1.5, type: 'pine' },
-      { x: -5.6, z: -13.8, scale: 1.45, type: 'deciduous' },
-      { x: -3.8, z: -14.4, scale: 1.5, type: 'pine' },
-      { x: 3.8, z: -14.2, scale: 1.5, type: 'pine' },
-      { x: 5.8, z: -13.9, scale: 1.45, type: 'deciduous' },
-      { x: 8.2, z: -14.3, scale: 1.5, type: 'pine' },
+    // Background & flank trees
+    const bgTrees = [
+      { x: -7.2, z: -4.5, h: 5.5 }, { x: 7.2, z: -4.5, h: 5.5 },
+      { x: -8.5, z: -7.5, h: 6.2 }, { x: 8.5, z: -7.5, h: 6.2 },
+      { x: -6.5, z: -14.0, h: 6.8 }, { x: 6.5, z: -14.0, h: 6.8 },
+      { x: -10.0, z: -11.0, h: 7.0 }, { x: 10.0, z: -11.0, h: 7.0 },
+      { x: -4.0, z: -18.0, h: 7.5 }, { x: 0.0, z: -19.0, h: 7.5 }, { x: 4.0, z: -18.0, h: 7.5 },
+      { x: -8.0, z: -22.0, h: 8.0 }, { x: 0.0, z: -23.0, h: 8.0 }, { x: 8.0, z: -22.0, h: 8.0 },
     ];
 
-    // 3. Dense Left Flank Forest Wall (x = -6.5 to -13.5, z = -3.0 to -14.0)
-    const leftFlankTrees = [
-      { x: -12.5, z: -11.5, scale: 1.6, type: 'pine' },
-      { x: -10.5, z: -10.0, scale: 1.5, type: 'deciduous' },
-      { x: -12.2, z: -8.2, scale: 1.55, type: 'pine' },
-      { x: -10.2, z: -6.5, scale: 1.45, type: 'deciduous' },
-      { x: -11.8, z: -4.8, scale: 1.5, type: 'pine' },
-      { x: -9.8, z: -3.2, scale: 1.4, type: 'deciduous' },
+    const allTrees = [...playableTrees, ...bgTrees];
 
-      // Inner flank row
-      { x: -8.2, z: -12.0, scale: 1.4, type: 'deciduous' },
-      { x: -7.0, z: -10.2, scale: 1.35, type: 'pine' },
-      { x: -8.0, z: -8.5, scale: 1.4, type: 'pine' },
-      { x: -6.8, z: -6.8, scale: 1.3, type: 'deciduous' },
-      { x: -7.8, z: -5.2, scale: 1.35, type: 'pine' },
-      { x: -6.7, z: -3.6, scale: 1.25, type: 'deciduous' },
+    // Collect Instanced Transforms
+    const trunkTransforms = [];
+    const pineConesA = [];
+    const pineConesB = [];
+
+    allTrees.forEach((t) => {
+      const h = t.h;
+      // Trunk (CapsuleGeometry)
+      trunkTransforms.push({
+        x: t.x,
+        y: h * 0.35,
+        z: t.z,
+        sx: 0.28,
+        sy: h * 0.35,
+        sz: 0.28,
+      });
+
+      // 3-tiered conifer pine cone foliage
+      pineConesA.push({
+        x: t.x,
+        y: h * 0.52,
+        z: t.z,
+        sx: 1.4,
+        sy: 1.6,
+        sz: 1.4,
+      });
+      pineConesB.push({
+        x: t.x,
+        y: h * 0.72,
+        z: t.z,
+        sx: 1.1,
+        sy: 1.4,
+        sz: 1.1,
+      });
+      pineConesA.push({
+        x: t.x,
+        y: h * 0.88,
+        z: t.z,
+        sx: 0.8,
+        sy: 1.2,
+        sz: 0.8,
+      });
+    });
+
+    // Boulders & Fallen Logs for Pop-Up spots
+    const boulderTransforms = [];
+    const logTransforms = [];
+
+    const boulderSpots = [
+      { x: -2.8, z: -4.6, sx: 0.75, sy: 0.5, sz: 0.75 },
+      { x: 3.2, z: -4.8, sx: 0.85, sy: 0.55, sz: 0.8 },
+      { x: -0.2, z: -9.5, sx: 0.9, sy: 0.6, sz: 0.9 },
+      { x: -4.8, z: -8.5, sx: 0.7, sy: 0.45, sz: 0.7 },
+      { x: 3.8, z: -12.5, sx: 1.0, sy: 0.65, sz: 1.0 },
     ];
 
-    // 4. Dense Right Flank Forest Wall (x = +6.5 to +13.5, z = -3.0 to -14.0)
-    const rightFlankTrees = [
-      { x: 12.5, z: -11.5, scale: 1.6, type: 'pine' },
-      { x: 10.5, z: -10.0, scale: 1.5, type: 'deciduous' },
-      { x: 12.2, z: -8.2, scale: 1.55, type: 'pine' },
-      { x: 10.2, z: -6.5, scale: 1.45, type: 'deciduous' },
-      { x: 11.8, z: -4.8, scale: 1.5, type: 'pine' },
-      { x: 9.8, z: -3.2, scale: 1.4, type: 'deciduous' },
+    boulderSpots.forEach((b) => {
+      boulderTransforms.push({ x: b.x, y: b.sy * 0.45, z: b.z, sx: b.sx, sy: b.sy, sz: b.sz });
+      data.obstacles.push({ x: b.x, z: b.z, radius: (b.sx + b.sz) * 0.55 });
+      data.popUpSpots.push({ x: b.x, z: b.z - 0.5 });
+    });
 
-      // Inner flank row
-      { x: 8.2, z: -12.0, scale: 1.4, type: 'deciduous' },
-      { x: 7.0, z: -10.2, scale: 1.35, type: 'pine' },
-      { x: 8.0, z: -8.5, scale: 1.4, type: 'pine' },
-      { x: 6.8, z: -6.8, scale: 1.3, type: 'deciduous' },
-      { x: 7.8, z: -5.2, scale: 1.35, type: 'pine' },
-      { x: 6.7, z: -3.6, scale: 1.25, type: 'deciduous' },
+    // Fallen logs
+    const fallenLogs = [
+      { x: -2.0, z: -6.2, rz: Math.PI / 2, ry: 0.4, sx: 0.22, sy: 1.1, sz: 0.22 },
+      { x: 2.8, z: -7.8, rz: Math.PI / 2, ry: -0.3, sx: 0.24, sy: 1.2, sz: 0.24 },
     ];
+    fallenLogs.forEach((l) => {
+      logTransforms.push({ x: l.x, y: 0.16, z: l.z, rx: 0, ry: l.ry, rz: l.rz, sx: l.sx, sy: l.sy, sz: l.sz });
+      data.obstacles.push({ x: l.x, z: l.z, radius: 0.55 });
+      data.popUpSpots.push({ x: l.x, z: l.z - 0.45 });
+    });
 
-    const allTrees = [
-      ...clearingTrees,
-      ...backgroundTrees,
-      ...leftFlankTrees,
-      ...rightFlankTrees,
-    ];
-
-    allTrees.forEach((tp) => {
-      const tree =
-        tp.type === 'deciduous'
-          ? this._createBalloonDeciduousTree(tp.scale)
-          : this._createBalloonPineTree(tp.scale);
-      tree.position.set(tp.x, 0, tp.z);
-      this.group.add(tree);
-
-      // Register collision obstacle
-      const collRadius = 0.55 * tp.scale;
-      this.obstacles.push({ x: tp.x, z: tp.z, radius: collRadius });
-
-      // If clearing or flank tree, register a spawn spot behind it
-      if (tp.isPlayable || Math.abs(tp.x) <= 7.2) {
-        this.treeSpawnSpots.push({
-          x: tp.x,
-          z: tp.z - collRadius - 0.4,
+    // Fern clusters
+    const fernTransforms = [];
+    for (let i = 0; i < 24; i++) {
+      const fx = (Math.random() - 0.5) * 11.0;
+      const fz = -3.5 - Math.random() * 9.5;
+      for (let fr = 0; fr < 3; fr++) {
+        fernTransforms.push({
+          x: fx + (fr - 1) * 0.12,
+          y: 0.18,
+          z: fz + (fr % 2) * 0.1,
+          rx: 0.35,
+          ry: (fr / 3) * Math.PI * 2,
+          rz: 0.4,
+          sx: 0.08,
+          sy: 0.35,
+          sz: 0.08,
         });
       }
-    });
-  }
-
-  _createBalloonPineTree(scale = 1.0) {
-    const treeGroup = new THREE.Group();
-    treeGroup.scale.setScalar(scale);
-
-    const segHeight = 0.5;
-    for (let i = 0; i < 3; i++) {
-      const pinch = new THREE.Mesh(this.geometries.pinchSphere, this.materials.trunk);
-      pinch.position.y = i * segHeight;
-      treeGroup.add(pinch);
-
-      const segment = new THREE.Mesh(this.geometries.trunkSeg, this.materials.trunk);
-      segment.position.y = i * segHeight + segHeight * 0.5;
-      treeGroup.add(segment);
     }
 
-    const tiers = [
-      { y: 1.1, radius: 0.9, balloons: 8, mat: this.materials.deepPine, bRadius: 0.16 },
-      { y: 1.6, radius: 0.72, balloons: 7, mat: this.materials.spruce, bRadius: 0.14 },
-      { y: 2.1, radius: 0.55, balloons: 6, mat: this.materials.oliveMoss, bRadius: 0.13 },
-      { y: 2.55, radius: 0.38, balloons: 5, mat: this.materials.mutedSage, bRadius: 0.11 },
+    // Add InstancedMeshes
+    group.add(createInstancedMesh(unitCapsule, this.materials.cedarTrunk, trunkTransforms));
+    group.add(createInstancedMesh(unitCone, this.materials.deepPine, pineConesA));
+    group.add(createInstancedMesh(unitCone, this.materials.sprucePine, pineConesB));
+    group.add(createInstancedMesh(unitSphere, this.materials.slateRock, boulderTransforms));
+    group.add(createInstancedMesh(unitCapsule, this.materials.fallenLog, logTransforms));
+    group.add(createInstancedMesh(unitCapsule, this.materials.mossFern, fernTransforms));
+  }
+
+  // --- 2. TROPICAL BIOME (Lush Misty Tropical Rainforest) ---
+  _buildTropicalBiome() {
+    const group = this.biomeGroups.tropical;
+    const data = this.biomeData.tropical;
+
+    // Floor
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 26.4, 16, 16), this.materials.tropicalFloor);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, -14.8);
+    group.add(floor);
+
+    // Winding Jungle Creek (Teal Water Plane)
+    const creekGeom = new THREE.PlaneGeometry(28, 1.4, 20, 2);
+    creekGeom.rotateX(-Math.PI / 2);
+    const creek = new THREE.Mesh(creekGeom, this.materials.creekWater);
+    creek.position.set(0, 0.02, -8.2);
+    group.add(creek);
+
+    // Playable curved palm trunks for cover (~6 trunks)
+    const playablePalms = [
+      { x: -3.6, z: -5.6, h: 5.2, curve: 0.15 },
+      { x: -1.2, z: -8.4, h: 5.5, curve: -0.12 },
+      { x: 2.2, z: -6.0, h: 5.0, curve: -0.16 },
+      { x: 4.0, z: -8.8, h: 5.6, curve: 0.14 },
+      { x: -2.8, z: -11.2, h: 5.4, curve: 0.12 },
+      { x: 1.8, z: -11.4, h: 5.6, curve: -0.15 },
     ];
 
-    tiers.forEach((tier) => {
-      const tierGroup = new THREE.Group();
-      tierGroup.position.y = tier.y;
-      treeGroup.add(tierGroup);
-
-      const core = new THREE.Mesh(this.geometries.bushSphere, tier.mat);
-      core.scale.setScalar(tier.bRadius * 1.2);
-      tierGroup.add(core);
-
-      const branchGeom = new THREE.CapsuleGeometry(tier.bRadius, tier.radius * 0.7, 6, 8);
-      for (let i = 0; i < tier.balloons; i++) {
-        const angle = (i / tier.balloons) * Math.PI * 2;
-        const branch = new THREE.Mesh(branchGeom, tier.mat);
-        branch.rotation.z = Math.PI / 2 + 0.35;
-        branch.rotation.y = angle;
-        branch.position.set(Math.cos(angle) * 0.18, -0.05, Math.sin(angle) * 0.18);
-        tierGroup.add(branch);
-      }
+    playablePalms.forEach((p) => {
+      data.obstacles.push({ x: p.x, z: p.z, radius: 0.65 });
+      data.treeSpawnSpots.push({ x: p.x, z: p.z - 0.75 });
     });
 
-    // Top crown balloon
-    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.45, 8), this.materials.mutedSage);
-    crown.position.y = 2.9;
-    treeGroup.add(crown);
-
-    return treeGroup;
-  }
-
-  _createBalloonDeciduousTree(scale = 1.0) {
-    const treeGroup = new THREE.Group();
-    treeGroup.scale.setScalar(scale);
-
-    // Trunk
-    const segHeight = 0.55;
-    for (let i = 0; i < 3; i++) {
-      const pinch = new THREE.Mesh(this.geometries.pinchSphere, this.materials.darkCedar);
-      pinch.position.y = i * segHeight;
-      treeGroup.add(pinch);
-
-      const segment = new THREE.Mesh(this.geometries.trunkSeg, this.materials.darkCedar);
-      segment.position.y = i * segHeight + segHeight * 0.5;
-      treeGroup.add(segment);
-    }
-
-    // Branch boughs
-    const boughGeom = new THREE.CapsuleGeometry(0.08, 0.4, 6, 8);
-    for (let b = 0; b < 4; b++) {
-      const ang = (b / 4) * Math.PI * 2;
-      const bough = new THREE.Mesh(boughGeom, this.materials.darkCedar);
-      bough.position.set(Math.cos(ang) * 0.18, 1.6, Math.sin(ang) * 0.18);
-      bough.rotation.z = Math.PI / 3;
-      bough.rotation.y = ang;
-      treeGroup.add(bough);
-    }
-
-    // Muted woodland canopy puffs (deep pine, spruce, olive moss, russet)
-    const mats = [
-      this.materials.spruce,
-      this.materials.oliveMoss,
-      this.materials.mutedSage,
-      this.materials.russetFern,
-      this.materials.ochreFoliage,
+    const bgPalms = [
+      { x: -7.5, z: -4.8, h: 5.8, curve: 0.2 }, { x: 7.5, z: -4.8, h: 5.8, curve: -0.2 },
+      { x: -9.0, z: -8.0, h: 6.2, curve: -0.18 }, { x: 9.0, z: -8.0, h: 6.2, curve: 0.18 },
+      { x: -6.0, z: -14.5, h: 6.5, curve: 0.15 }, { x: 6.0, z: -14.5, h: 6.5, curve: -0.15 },
+      { x: -10.5, z: -12.0, h: 6.8, curve: -0.2 }, { x: 10.5, z: -12.0, h: 6.8, curve: 0.2 },
+      { x: -4.5, z: -18.5, h: 7.2, curve: 0.1 }, { x: 4.5, z: -18.5, h: 7.2, curve: -0.1 },
+      { x: 0.0, z: -20.0, h: 7.5, curve: 0.05 },
     ];
 
-    const puffs = [
-      { x: 0, y: 2.15, z: 0, r: 0.65 },
-      { x: 0.38, y: 2.05, z: 0.22, r: 0.52 },
-      { x: -0.38, y: 2.05, z: -0.22, r: 0.52 },
-      { x: 0.25, y: 2.25, z: -0.32, r: 0.48 },
-      { x: -0.28, y: 2.25, z: 0.32, r: 0.48 },
-      { x: 0, y: 2.55, z: 0, r: 0.42 },
-    ];
+    const allPalms = [...playablePalms, ...bgPalms];
 
-    puffs.forEach((p, idx) => {
-      const puff = new THREE.Mesh(this.geometries.bushSphere, mats[idx % mats.length]);
-      puff.scale.setScalar(p.r);
-      puff.position.set(p.x, p.y, p.z);
-      treeGroup.add(puff);
-    });
+    const trunkTransforms = [];
+    const frondTransforms = [];
+    const vineTransforms = [];
 
-    return treeGroup;
-  }
+    allPalms.forEach((p) => {
+      const h = p.h;
+      // Curved trunk segments
+      trunkTransforms.push({
+        x: p.x,
+        y: h * 0.45,
+        z: p.z,
+        rx: p.curve,
+        ry: 0,
+        rz: p.curve * 0.5,
+        sx: 0.24,
+        sy: h * 0.45,
+        sz: 0.24,
+      });
 
-  // --- Mid-Ground Cover Islands (Slate Boulders, Ferns & Bushes) ---
-  _buildCoverIslands() {
-    const islands = [
-      { x: -2.8, z: -5.4, radius: 0.72 },
-      { x: 2.8, z: -5.8, radius: 0.72 },
-      { x: -2.4, z: -9.6, radius: 0.78 },
-      { x: 2.3, z: -9.8, radius: 0.78 },
-      { x: 0.0, z: -6.5, radius: 0.65 },
-    ];
-
-    islands.forEach((isl, idx) => {
-      const islandGroup = new THREE.Group();
-      islandGroup.position.set(isl.x, 0, isl.z);
-
-      // Weathered slate boulder
-      const rock = new THREE.Mesh(this.geometries.bushSphere, this.materials.slateBoulder);
-      rock.scale.set(0.42, 0.28, 0.36);
-      rock.position.set(-0.1, 0.16, 0);
-      islandGroup.add(rock);
-
-      // Low muted bush cluster beside boulder
-      const bush = this._createBalloonBush(0.48);
-      bush.position.set(0.24, 0.14, 0.08);
-      islandGroup.add(bush);
-
-      // Muted russet & sage ferns
-      const fern = this._createBalloonFern(0.85);
-      fern.position.set(-0.22, 0, 0.22);
-      islandGroup.add(fern);
-      this.swayingItems.push({ mesh: fern, phase: idx * 1.1, amp: 0.04 });
-
-      this.group.add(islandGroup);
-
-      this.obstacles.push({ x: isl.x, z: isl.z, radius: isl.radius });
-      this.popUpSpots.push({ x: isl.x, z: isl.z - 0.55 });
-    });
-  }
-
-  _createBalloonBush(radius = 0.8) {
-    const bushGroup = new THREE.Group();
-    const colors = [
-      this.materials.deepPine,
-      this.materials.spruce,
-      this.materials.oliveMoss,
-      this.materials.mutedSage,
-    ];
-
-    const count = 7;
-    for (let i = 0; i < count; i++) {
-      const col = colors[Math.floor(Math.random() * colors.length)];
-      const sphereR = radius * 0.34 + Math.random() * (radius * 0.24);
-      const mesh = new THREE.Mesh(this.geometries.bushSphere, col);
-      mesh.scale.setScalar(sphereR);
-
-      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
-      const dist = Math.random() * (radius * 0.5);
-      mesh.position.set(
-        Math.cos(angle) * dist,
-        Math.random() * (radius * 0.36),
-        Math.sin(angle) * dist
-      );
-      bushGroup.add(mesh);
-    }
-
-    return bushGroup;
-  }
-
-  _createBalloonFern(scale = 1.0) {
-    const fernGroup = new THREE.Group();
-    fernGroup.scale.setScalar(scale);
-
-    const frondGeom = new THREE.CapsuleGeometry(0.035, 0.32, 6, 8);
-    const frondCount = 6;
-    for (let i = 0; i < frondCount; i++) {
-      const angle = (i / frondCount) * Math.PI * 2;
-      const frond = new THREE.Mesh(
-        frondGeom,
-        i % 2 === 0 ? this.materials.oliveMoss : this.materials.russetFern
-      );
-      frond.position.set(Math.cos(angle) * 0.16, 0.16, Math.sin(angle) * 0.16);
-      frond.rotation.y = -angle;
-      frond.rotation.z = -0.85;
-      fernGroup.add(frond);
-    }
-    return fernGroup;
-  }
-
-  // --- Balloon Fallen Logs (also act as pop-up spots) ---
-  _buildLogs() {
-    const logs = [
-      { x: -3.6, z: -6.7, rotY: 0.35, length: 1.5 },
-      { x: 3.5, z: -7.1, rotY: -0.35, length: 1.6 },
-      { x: -0.3, z: -10.8, rotY: 0.15, length: 1.9 },
-    ];
-
-    logs.forEach((lp) => {
-      const logGroup = new THREE.Group();
-      logGroup.position.set(lp.x, 0.14, lp.z);
-      logGroup.rotation.y = lp.rotY;
-
-      const geom = new THREE.CapsuleGeometry(0.16, lp.length, 8, 12);
-      geom.rotateZ(Math.PI / 2);
-      const logMesh = new THREE.Mesh(geom, this.materials.logBrown);
-      logGroup.add(logMesh);
-
-      // Muted bracket fungus
-      const fungusGeom = new THREE.SphereGeometry(0.08, 8, 6);
-      fungusGeom.scale(1.2, 0.3, 1.0);
-      const fungus1 = new THREE.Mesh(fungusGeom, this.materials.ochreFoliage);
-      fungus1.position.set(0.3, 0.08, 0.15);
-      logGroup.add(fungus1);
-
-      this.group.add(logGroup);
-
-      this.obstacles.push({ x: lp.x, z: lp.z, radius: 0.7 });
-      this.popUpSpots.push({ x: lp.x, z: lp.z - 0.35 });
-    });
-  }
-
-  // --- Subtle Pale Woodland Wildflowers & Grass Tufts ---
-  _buildGrassTuftsAndFlowers() {
-    const flowerMats = [
-      this.materials.wildflowerCream,
-      this.materials.wildflowerPaleBlue,
-      this.materials.wildflowerMutedGold,
-    ];
-
-    for (let i = 0; i < 70; i++) {
-      const x = (Math.random() - 0.5) * 12.0;
-      const z = -2.4 - Math.random() * 10.5;
-
-      const tuftGroup = new THREE.Group();
-      tuftGroup.position.set(x, 0, z);
-
-      for (let b = 0; b < 3; b++) {
-        const blade = new THREE.Mesh(this.geometries.bladeCone, this.materials.oliveMoss);
-        blade.scale.y = 0.8 + Math.random() * 0.5;
-        blade.rotation.z = (b - 1) * 0.35 + (Math.random() - 0.5) * 0.1;
-        blade.rotation.y = Math.random() * Math.PI;
-        blade.position.y = 0.09;
-        tuftGroup.add(blade);
+      // Fanning emerald palm fronds (6 radiating capsules per palm crown)
+      for (let f = 0; f < 6; f++) {
+        const ang = (f / 6) * Math.PI * 2;
+        frondTransforms.push({
+          x: p.x + Math.sin(ang) * 0.6,
+          y: h * 0.88 - 0.1,
+          z: p.z + Math.cos(ang) * 0.6,
+          rx: 0.55 * Math.cos(ang),
+          ry: ang,
+          rz: 0.55 * Math.sin(ang),
+          sx: 0.12,
+          sy: 0.85,
+          sz: 0.28,
+        });
       }
 
-      // 30% chance for subtle pale woodland wildflower
-      if (Math.random() < 0.3) {
-        const fMat = flowerMats[Math.floor(Math.random() * flowerMats.length)];
-        const flowerGroup = new THREE.Group();
-        flowerGroup.position.y = 0.22;
+      // Hanging balloon vines
+      vineTransforms.push({
+        x: p.x + 0.35,
+        y: h * 0.55,
+        z: p.z + 0.2,
+        rx: 0.1,
+        ry: 0,
+        rz: -0.05,
+        sx: 0.06,
+        sy: 1.2,
+        sz: 0.06,
+      });
+    });
 
-        const center = new THREE.Mesh(this.geometries.petalSphere, this.materials.wildflowerMutedGold);
-        center.scale.setScalar(0.7);
-        flowerGroup.add(center);
+    // Mossy boulders
+    const boulderTransforms = [];
+    const tropicalBoulders = [
+      { x: -3.2, z: -4.5, sx: 0.8, sy: 0.5, sz: 0.8 },
+      { x: 3.5, z: -5.0, sx: 0.85, sy: 0.55, sz: 0.85 },
+      { x: -0.4, z: -8.0, sx: 0.95, sy: 0.6, sz: 0.95 },
+      { x: 3.4, z: -11.8, sx: 0.9, sy: 0.55, sz: 0.9 },
+    ];
+    tropicalBoulders.forEach((b) => {
+      boulderTransforms.push({ x: b.x, y: b.sy * 0.45, z: b.z, sx: b.sx, sy: b.sy, sz: b.sz });
+      data.obstacles.push({ x: b.x, z: b.z, radius: (b.sx + b.sz) * 0.55 });
+      data.popUpSpots.push({ x: b.x, z: b.z - 0.5 });
+    });
 
-        for (let p = 0; p < 4; p++) {
-          const ang = (p / 4) * Math.PI * 2;
-          const petal = new THREE.Mesh(this.geometries.petalSphere, fMat);
-          petal.position.set(Math.cos(ang) * 0.034, 0, Math.sin(ang) * 0.034);
-          flowerGroup.add(petal);
-        }
-
-        tuftGroup.add(flowerGroup);
-        this.swayingItems.push({ mesh: tuftGroup, phase: i * 0.4, amp: 0.04 });
+    // Broad jungle ferns
+    const fernTransforms = [];
+    for (let i = 0; i < 28; i++) {
+      const fx = (Math.random() - 0.5) * 11.5;
+      const fz = -3.5 - Math.random() * 9.5;
+      for (let fr = 0; fr < 4; fr++) {
+        fernTransforms.push({
+          x: fx + (fr - 1.5) * 0.14,
+          y: 0.22,
+          z: fz,
+          rx: 0.4,
+          ry: (fr / 4) * Math.PI * 2,
+          rz: 0.35,
+          sx: 0.1,
+          sy: 0.42,
+          sz: 0.1,
+        });
       }
-
-      this.group.add(tuftGroup);
     }
+
+    group.add(createInstancedMesh(unitCapsule, this.materials.palmTrunk, trunkTransforms));
+    group.add(createInstancedMesh(unitCapsule, this.materials.jungleFrond, frondTransforms));
+    group.add(createInstancedMesh(unitCapsule, this.materials.jungleVine, vineTransforms));
+    group.add(createInstancedMesh(unitSphere, this.materials.mossyRock, boulderTransforms));
+    group.add(createInstancedMesh(unitCapsule, this.materials.jungleCanopy, fernTransforms));
   }
 
-  // --- Subtle Woodland Spore Wisps (Muted gentle drifting) ---
-  _buildWoodlandWisps() {
-    const wispGeom = new THREE.SphereGeometry(0.02, 6, 6);
-    for (let i = 0; i < 18; i++) {
+  // --- 3. MOUNTAIN BIOME (High Alpine Snowy Wilderness) ---
+  _buildMountainBiome() {
+    const group = this.biomeGroups.mountain;
+    const data = this.biomeData.mountain;
+
+    // Floor
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(32, 26.4, 16, 16), this.materials.mountainFloor);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, -14.8);
+    group.add(floor);
+
+    // Large craggy snow-dusted granite boulders as primary cover (~6 cover clusters)
+    const coverBoulders = [
+      { x: -3.5, z: -5.4, sx: 1.35, sy: 0.95, sz: 1.35 },
+      { x: -1.4, z: -7.8, sx: 1.45, sy: 1.05, sz: 1.4 },
+      { x: 2.2, z: -6.2, sx: 1.3, sy: 0.9, sz: 1.3 },
+      { x: 3.8, z: -8.8, sx: 1.4, sy: 1.0, sz: 1.4 },
+      { x: -3.0, z: -11.0, sx: 1.5, sy: 1.1, sz: 1.45 },
+      { x: 1.5, z: -11.5, sx: 1.4, sy: 1.05, sz: 1.4 },
+    ];
+
+    coverBoulders.forEach((b) => {
+      data.obstacles.push({ x: b.x, z: b.z, radius: b.sx * 0.75 });
+      data.treeSpawnSpots.push({ x: b.x, z: b.z - 0.85 });
+      data.popUpSpots.push({ x: b.x, z: b.z - 0.6 });
+    });
+
+    const bgBoulders = [
+      { x: -7.5, z: -4.5, sx: 1.6, sy: 1.2, sz: 1.6 }, { x: 7.5, z: -4.5, sx: 1.6, sy: 1.2, sz: 1.6 },
+      { x: -8.8, z: -8.0, sx: 1.8, sy: 1.3, sz: 1.8 }, { x: 8.8, z: -8.0, sx: 1.8, sy: 1.3, sz: 1.8 },
+      { x: -6.5, z: -14.0, sx: 2.0, sy: 1.5, sz: 2.0 }, { x: 6.5, z: -14.0, sx: 2.0, sy: 1.5, sz: 2.0 },
+      { x: -4.0, z: -18.5, sx: 2.4, sy: 1.8, sz: 2.4 }, { x: 4.0, z: -18.5, sx: 2.4, sy: 1.8, sz: 2.4 },
+      { x: 0.0, z: -21.0, sx: 2.8, sy: 2.0, sz: 2.8 },
+    ];
+
+    const allBoulders = [...coverBoulders, ...bgBoulders];
+
+    const boulderTransforms = [];
+    const snowCapTransforms = [];
+
+    allBoulders.forEach((b) => {
+      boulderTransforms.push({
+        x: b.x,
+        y: b.sy * 0.45,
+        z: b.z,
+        rx: (Math.random() - 0.5) * 0.15,
+        ry: Math.random() * Math.PI,
+        rz: (Math.random() - 0.5) * 0.15,
+        sx: b.sx,
+        sy: b.sy,
+        sz: b.sz,
+      });
+
+      // Snow cap layer resting directly atop boulder
+      snowCapTransforms.push({
+        x: b.x,
+        y: b.sy * 0.85,
+        z: b.z,
+        sx: b.sx * 0.88,
+        sy: b.sy * 0.3,
+        sz: b.sz * 0.88,
+      });
+    });
+
+    // SPARSE Frost-dusted Pine Trees
+    const sparsePines = [
+      { x: -5.4, z: -6.5, h: 5.2 },
+      { x: 5.2, z: -7.0, h: 5.5 },
+      { x: -7.5, z: -11.0, h: 6.2 },
+      { x: 7.5, z: -11.0, h: 6.2 },
+      { x: -2.0, z: -16.0, h: 6.8 },
+      { x: 2.5, z: -16.5, h: 6.8 },
+    ];
+
+    sparsePines.forEach((p) => {
+      data.obstacles.push({ x: p.x, z: p.z, radius: 0.65 });
+      data.treeSpawnSpots.push({ x: p.x, z: p.z - 0.75 });
+    });
+
+    const trunkTransforms = [];
+    const frostConeTransforms = [];
+
+    sparsePines.forEach((t) => {
+      const h = t.h;
+      trunkTransforms.push({
+        x: t.x,
+        y: h * 0.35,
+        z: t.z,
+        sx: 0.24,
+        sy: h * 0.35,
+        sz: 0.24,
+      });
+
+      frostConeTransforms.push({
+        x: t.x,
+        y: h * 0.55,
+        z: t.z,
+        sx: 1.3,
+        sy: 1.5,
+        sz: 1.3,
+      });
+      frostConeTransforms.push({
+        x: t.x,
+        y: h * 0.78,
+        z: t.z,
+        sx: 0.95,
+        sy: 1.3,
+        sz: 0.95,
+      });
+    });
+
+    group.add(createInstancedMesh(unitSphere, this.materials.graniteBoulder, boulderTransforms));
+    group.add(createInstancedMesh(unitSphere, this.materials.snowCap, snowCapTransforms));
+    group.add(createInstancedMesh(unitCapsule, this.materials.darkBark, trunkTransforms));
+    group.add(createInstancedMesh(unitCone, this.materials.frostPine, frostConeTransforms));
+  }
+
+  // --- Subtle Airborne Spore Wisps ---
+  _buildSporeWisps() {
+    const wispGeom = new THREE.SphereGeometry(0.02, 5, 5);
+    for (let i = 0; i < 14; i++) {
       const mesh = new THREE.Mesh(wispGeom, this.materials.sporeGlow);
       const basePos = new THREE.Vector3(
-        (Math.random() - 0.5) * 12.0,
-        0.3 + Math.random() * 2.2,
-        -2.8 - Math.random() * 11.0
+        (Math.random() - 0.5) * 11.0,
+        0.4 + Math.random() * 2.2,
+        -3.0 - Math.random() * 10.0
       );
       mesh.position.copy(basePos);
       this.group.add(mesh);
@@ -860,64 +671,52 @@ export class BalloonForest {
     }
   }
 
-  // --- Dusk Sky Dome (VR & Desktop modes only, hidden in AR) ---
-  _buildDuskSky() {
-    const skyGeom = new THREE.SphereGeometry(45, 28, 20);
-    skyGeom.scale(-1, 1, 1);
+  // --- Instantaneous Biome Switching ---
+  setBiome(biomeName) {
+    if (!this.biomeData[biomeName]) return;
+    this.activeBiome = biomeName;
 
-    const canvas = document.createElement('canvas');
-    canvas.width = 16;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
+    // 1. Instantaneously toggle biome group visibility
+    this.biomeGroups.temperate.visible = biomeName === 'temperate';
+    this.biomeGroups.tropical.visible = biomeName === 'tropical';
+    this.biomeGroups.mountain.visible = biomeName === 'mountain';
 
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0.0, '#101620');
-    grad.addColorStop(0.4, '#1b2a28');
-    grad.addColorStop(0.7, '#35483f');
-    grad.addColorStop(0.9, '#526158');
-    grad.addColorStop(1.0, '#7b8a82');
-
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 16, 256);
-
-    const skyTex = new THREE.CanvasTexture(canvas);
-    const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, depthWrite: false });
-    this.skyMesh = new THREE.Mesh(skyGeom, skyMat);
-    this.skyGroup.add(this.skyMesh);
-
-    const starCount = 120;
-    const starGeom = new THREE.BufferGeometry();
-    const starPos = new Float32Array(starCount * 3);
-
-    for (let i = 0; i < starCount; i++) {
-      const u = Math.random();
-      const v = Math.random() * 0.4;
-      const theta = u * 2.0 * Math.PI;
-      const phi = Math.acos(2.0 * v - 1.0);
-      const r = 42;
-
-      starPos[i * 3 + 0] = r * Math.sin(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = r * Math.cos(phi);
-      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    // 2. Swap cyclorama backdrop texture
+    if (this.cycloramaMat && this.backdropTextures[biomeName]) {
+      this.cycloramaMat.map = this.backdropTextures[biomeName];
+      this.cycloramaMat.needsUpdate = true;
     }
 
-    starGeom.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    const starMat = new THREE.PointsMaterial({
-      color: 0xf1f2eb,
-      size: 0.15,
-      transparent: true,
-      opacity: 0.75,
-    });
-    this.starPoints = new THREE.Points(starGeom, starMat);
-    this.skyGroup.add(this.starPoints);
+    // 3. Update scene fog and canopy cap color
+    const fogColor = this.biomeData[biomeName].fogColor;
+    const fogDensity = this.biomeData[biomeName].fogDensity;
+    if (this.scene && this.scene.fog) {
+      this.scene.fog.color.setHex(fogColor);
+      this.scene.fog.density = fogDensity;
+    }
+    if (this.capMat) {
+      this.capMat.color.setHex(fogColor);
+    }
+
+    // 4. Swap active obstacles, tree spawn spots, pop-up spots
+    this.obstacles = this.biomeData[biomeName].obstacles;
+    this.treeSpawnSpots = this.biomeData[biomeName].treeSpawnSpots;
+    this.popUpSpots = this.biomeData[biomeName].popUpSpots;
+  }
+
+  getObstacles() {
+    return this.obstacles;
+  }
+
+  getTreeSpawnSpots() {
+    return this.treeSpawnSpots;
+  }
+
+  getPopUpSpots() {
+    return this.popUpSpots;
   }
 
   update(elapsedTime) {
-    for (let i = 0; i < this.swayingItems.length; i++) {
-      const item = this.swayingItems[i];
-      item.mesh.rotation.z = Math.sin(elapsedTime * 1.3 + item.phase) * item.amp;
-    }
-
     for (let i = 0; i < this.wisps.length; i++) {
       const w = this.wisps[i];
       const t = elapsedTime * w.speed + w.phase;
@@ -928,9 +727,9 @@ export class BalloonForest {
   }
 
   setARMode(isAR) {
-    // In AR passthrough mode, hide ONLY the full outer sky dome.
-    // The opaque curved woodland portal cyclorama and canopy cap (portalGroup) remain 100% visible
-    // so user's real walls never bleed through between trees, while z > -1.6 stays passthrough!
+    // In AR passthrough mode, hide ONLY the outer 360 sky dome.
+    // The opaque curved AR portal cyclorama and canopy cap (portalGroup) stay ALWAYS VISIBLE,
+    // ensuring the backdrop is displayed while keeping z > -1.6 completely clear passthrough!
     this.skyGroup.visible = !isAR;
   }
 }

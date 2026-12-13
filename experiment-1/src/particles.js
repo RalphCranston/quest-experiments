@@ -9,34 +9,64 @@ export class ParticleManager {
 
     // Shared geometries and materials for confetti
     this.confettiGeom = new THREE.PlaneGeometry(0.045, 0.03);
-    this.ringGeom = new THREE.RingGeometry(0.04, 0.08, 24);
+    this.ringGeom = new THREE.RingGeometry(0.04, 0.08, 16);
+    this.puffGeom = new THREE.SphereGeometry(0.04, 6, 6);
+
+    // Pooled MeshBasicMaterials by color hex
+    this.materialPool = new Map();
+    this.sharedRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.sharedLeakRingMat = new THREE.MeshBasicMaterial({
+      color: 0xcccccc,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+    });
 
     // Reusable canvas for score popups
-    this.popupCanvas = document.createElement('canvas');
-    this.popupCanvas.width = 256;
-    this.popupCanvas.height = 128;
-    this.popupCtx = this.popupCanvas.getContext('2d');
+    if (typeof document !== 'undefined') {
+      this.popupCanvas = document.createElement('canvas');
+      this.popupCanvas.width = 256;
+      this.popupCanvas.height = 128;
+      this.popupCtx = this.popupCanvas.getContext('2d');
+    }
   }
 
-  // Spawn rubber confetti shards on balloon pop
-  spawnPopBurst(position, primaryColor = 0xd97706, count = 40) {
-    const palette = [
-      new THREE.Color(primaryColor),
-      new THREE.Color(primaryColor).offsetHSL(0.05, 0.1, 0.1),
-      new THREE.Color(primaryColor).offsetHSL(-0.05, -0.1, -0.1),
-      new THREE.Color(0xfff3b0), // cream/gold latex reflection shard
-      new THREE.Color(0xffffff), // glossy highlight shard
-    ];
-
-    for (let i = 0; i < count; i++) {
-      const col = palette[Math.floor(Math.random() * palette.length)];
-      const mat = new THREE.MeshBasicMaterial({
-        color: col,
+  getConfettiMaterial(colorHex) {
+    let mat = this.materialPool.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.95,
         depthWrite: false,
       });
+      this.materialPool.set(colorHex, mat);
+    }
+    return mat;
+  }
+
+  // Spawn rubber confetti shards on balloon pop (reduced to 24 shards, 45 for bear)
+  spawnPopBurst(position, primaryColor = 0xd97706, count = 24) {
+    const baseCol = new THREE.Color(primaryColor);
+    const paletteHexes = [
+      baseCol.getHex(),
+      baseCol.clone().offsetHSL(0.05, 0.1, 0.1).getHex(),
+      baseCol.clone().offsetHSL(-0.05, -0.1, -0.1).getHex(),
+      0xfff3b0, // cream/gold latex reflection shard
+      0xffffff, // glossy highlight shard
+    ];
+
+    for (let i = 0; i < count; i++) {
+      const hex = paletteHexes[i % paletteHexes.length];
+      const mat = this.getConfettiMaterial(hex);
 
       const mesh = new THREE.Mesh(this.confettiGeom, mat);
       mesh.position.copy(position);
@@ -73,15 +103,8 @@ export class ParticleManager {
       this.particles.push(particle);
     }
 
-    // Expanding shock ring
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const ringMesh = new THREE.Mesh(this.ringGeom, ringMat);
+    // Expanding shock ring using shared material
+    const ringMesh = new THREE.Mesh(this.ringGeom, this.sharedRingMat);
     ringMesh.position.copy(position);
     ringMesh.lookAt(position.x, position.y + 1, position.z); // align ring
     this.scene.add(ringMesh);
@@ -96,19 +119,12 @@ export class ParticleManager {
   }
 
   // Spawn air-leak puff when an animal is wounded (leaking high-pressure latex air)
-  spawnAirLeakPuff(position, primaryColor = 0xffffff, count = 18) {
-    const puffGeom = new THREE.SphereGeometry(0.04, 6, 6);
-    const col = new THREE.Color(primaryColor);
+  spawnAirLeakPuff(position, primaryColor = 0xffffff, count = 14) {
+    const colHex = typeof primaryColor === 'number' ? primaryColor : new THREE.Color(primaryColor).getHex();
+    const mat = this.getConfettiMaterial(colHex);
 
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: col,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      });
-
-      const mesh = new THREE.Mesh(puffGeom, mat);
+      const mesh = new THREE.Mesh(this.puffGeom, mat);
       mesh.position.copy(position);
 
       mesh.position.x += (Math.random() - 0.5) * 0.08;
@@ -137,15 +153,8 @@ export class ParticleManager {
       this.particles.push(particle);
     }
 
-    // Expanding wispy shock ring
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xcccccc,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.7,
-      depthWrite: false,
-    });
-    const ringMesh = new THREE.Mesh(this.ringGeom, ringMat);
+    // Expanding wispy shock ring using shared material
+    const ringMesh = new THREE.Mesh(this.ringGeom, this.sharedLeakRingMat);
     ringMesh.position.copy(position);
     ringMesh.lookAt(position.x, position.y + 1, position.z);
     this.scene.add(ringMesh);
@@ -213,7 +222,7 @@ export class ParticleManager {
 
       if (progress >= 1.0) {
         this.scene.remove(p.mesh);
-        p.mesh.material.dispose();
+        // Do not dispose pooled shared material!
         this.particles.splice(i, 1);
         continue;
       }
@@ -230,10 +239,8 @@ export class ParticleManager {
       p.mesh.rotation.y += p.rotVel.y * dt;
       p.mesh.rotation.z += p.rotVel.z * dt;
 
-      // Fade out
-      const alpha = 1.0 - Math.pow(progress, 2.5);
-      p.mesh.material.opacity = alpha * 0.95;
-      const currentScale = p.scale * (1.0 - progress * 0.35);
+      // Shrink to zero as life expires
+      const currentScale = Math.max(0.001, p.scale * (1.0 - Math.pow(progress, 1.8)));
       p.mesh.scale.setScalar(currentScale);
     }
 
@@ -245,14 +252,12 @@ export class ParticleManager {
 
       if (progress >= 1.0) {
         this.scene.remove(r.mesh);
-        r.mesh.material.dispose();
         this.rings.splice(i, 1);
         continue;
       }
 
       const currentScale = THREE.MathUtils.lerp(0.1, r.maxScale, Math.sin((progress * Math.PI) / 2));
       r.mesh.scale.setScalar(currentScale);
-      r.mesh.material.opacity = (1.0 - progress) * 0.85;
     }
 
     // 3. Score popups
@@ -284,13 +289,11 @@ export class ParticleManager {
   clear() {
     this.particles.forEach((p) => {
       this.scene.remove(p.mesh);
-      p.mesh.material.dispose();
     });
     this.particles = [];
 
     this.rings.forEach((r) => {
       this.scene.remove(r.mesh);
-      r.mesh.material.dispose();
     });
     this.rings = [];
 

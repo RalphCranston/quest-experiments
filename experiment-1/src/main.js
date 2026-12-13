@@ -1,8 +1,20 @@
 import * as THREE from 'three';
 import { sound } from './audio.js';
 import { ParticleManager } from './particles.js';
-import { BalloonDeer, BalloonRabbit, BalloonDog, BalloonDuck, FIELD_BOUNDS } from './balloonDeer.js';
-import { BalloonBear } from './balloonBear.js';
+import {
+  BalloonDeer,
+  BalloonSquirrel,
+  BalloonHare,
+  BalloonMonkey,
+  BalloonSnake,
+  BalloonHawk,
+  BalloonMarmot,
+  BalloonRabbit,
+  BalloonDog,
+  BalloonDuck,
+  FIELD_BOUNDS,
+} from './balloonDeer.js';
+import { BalloonBear, BalloonGorilla, BalloonYeti } from './balloonBear.js';
 import { BalloonForest } from './balloonForest.js';
 import { GalleryCounter } from './galleryCounter.js';
 import { Scoreboard } from './scoreboard.js';
@@ -38,11 +50,11 @@ const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerH
 camera.position.set(0, 1.6, 0.0);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = false;
 renderer.xr.enabled = true;
+if (renderer.xr.setFoveation) renderer.xr.setFoveation(1.0);
 document.body.appendChild(renderer.domElement);
 
 // --- WebXR Controllers Setup ---
@@ -62,15 +74,6 @@ scene.add(hemiLight);
 
 const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
 sunLight.position.set(4, 9, 3);
-sunLight.castShadow = true;
-sunLight.shadow.mapSize.width = 1024;
-sunLight.shadow.mapSize.height = 1024;
-sunLight.shadow.camera.near = 0.5;
-sunLight.shadow.camera.far = 25;
-sunLight.shadow.camera.left = -9;
-sunLight.shadow.camera.right = 9;
-sunLight.shadow.camera.top = 9;
-sunLight.shadow.camera.bottom = -2;
 scene.add(sunLight);
 
 const counterLantern = new THREE.PointLight(0xf59e0b, 1.6, 7.5);
@@ -283,22 +286,22 @@ function updatePlayerRigLane(playerId) {
 }
 
 // --- Game State & Match Structure ---
-// States: 'IDLE' | 'ROUND_1' | 'INTERMISSION_1' | 'ROUND_2' | 'INTERMISSION_2' | 'ROUND_3' | 'BEAR_ATTACK' | 'BONUS_ROUND' | 'MATCH_COMPLETE' | 'GAME_OVER'
+// States: 'IDLE' | 'ROUND_1' | 'BOSS_1' | 'BONUS_1' | 'INTERMISSION_1' | 'ROUND_2' | 'BOSS_2' | 'BONUS_2' | 'INTERMISSION_2' | 'ROUND_3' | 'BOSS_3' | 'BONUS_3' | 'MATCH_COMPLETE' | 'GAME_OVER'
 let gameState = 'IDLE';
 let currentRound = 1;
-let roundTimer = 45.0;
+let currentBiome = 'temperate';
+let roundTimer = 40.0;
 let lastTickSecond = -1;
 
 const animals = [];
+let activeBoss = null;
 let activeBear = null;
 
 // Population targets for regular hunting rounds
-const TARGET_DEER_COUNT = 4;
-const TARGET_RABBIT_COUNT = 2;
+const TARGET_DEER_COUNT = 5;
 let deerSpawnTimer = 0;
-let rabbitSpawnTimer = 0;
 
-// Population targets for 20s Bonus Round
+// Population targets for 20s Bonus Rounds
 const TARGET_BONUS_CRITTERS = 8;
 let bonusSpawnTimer = 0;
 
@@ -308,8 +311,9 @@ let poseTimer = 0;
 
 // --- Spawning Logic ---
 function spawnDeer(fromCover = false) {
-  const livingBucks = animals.filter((a) => a.isAlive && a.kind === 'buck').length;
-  const isBuck = livingBucks < 2 ? true : Math.random() < 0.52;
+  const maleKind = currentBiome === 'tropical' ? 'stag' : currentBiome === 'mountain' ? 'ram' : 'buck';
+  const livingMales = animals.filter((a) => a.isAlive && a.kind === maleKind).length;
+  const isBuck = livingMales < 2 ? true : Math.random() < 0.52;
 
   let x, z, heading;
   const coverSpots = forest.getTreeSpawnSpots();
@@ -345,6 +349,7 @@ function spawnDeer(fromCover = false) {
     position: new THREE.Vector3(x, 0, z),
     heading,
     initialState: fromCover ? 'CAUTIOUS_WALK' : 'GRAZING',
+    biome: currentBiome,
   });
 
   deer.networkId = nextEntityId++;
@@ -353,73 +358,56 @@ function spawnDeer(fromCover = false) {
   return deer;
 }
 
-function spawnRabbit(isBonus = false) {
+function spawnBonusCritter() {
   const spots = forest.getPopUpSpots();
-  let x, z;
+  const fromCover = spots.length > 0 && Math.random() < 0.6;
+  let x, z, heading;
 
-  if (spots.length > 0 && Math.random() < 0.75) {
-    const spot = spots[Math.floor(Math.random() * spots.length)];
-    x = spot.x + (Math.random() - 0.5) * 0.4;
-    z = spot.z + (Math.random() - 0.5) * 0.3;
+  if (fromCover) {
+    const sp = spots[Math.floor(Math.random() * spots.length)];
+    x = sp.x;
+    z = sp.z;
+    heading = (Math.random() - 0.5) * 0.8;
   } else {
-    x = (Math.random() - 0.5) * 8.0;
-    z = -4.0 - Math.random() * 7.0;
+    const startLeft = Math.random() < 0.5;
+    x = startLeft ? FIELD_BOUNDS.minX + 0.2 : FIELD_BOUNDS.maxX - 0.2;
+    z = -4.0 - Math.random() * 7.5;
+    heading = startLeft
+      ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.4
+      : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
   }
 
-  x = THREE.MathUtils.clamp(x, FIELD_BOUNDS.minX + 0.5, FIELD_BOUNDS.maxX - 0.5);
-  z = THREE.MathUtils.clamp(z, FIELD_BOUNDS.minZ + 0.5, FIELD_BOUNDS.maxZ - 0.4);
-
-  const heading = x < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-  const rabbit = new BalloonRabbit({
-    position: new THREE.Vector3(x, 0, z),
-    heading,
-    isBonus,
-  });
-
-  rabbit.networkId = nextEntityId++;
-  scene.add(rabbit.group);
-  animals.push(rabbit);
-  return rabbit;
-}
-
-function spawnBonusCritter() {
-  const choice = Math.random();
+  const pos = new THREE.Vector3(x, 0, z);
   let critter;
 
-  if (choice < 0.35) {
-    critter = spawnRabbit(true);
-  } else if (choice < 0.7) {
-    const startLeft = Math.random() < 0.5;
-    const x = startLeft ? FIELD_BOUNDS.minX + 0.2 : FIELD_BOUNDS.maxX - 0.2;
-    const z = -4.0 - Math.random() * 7.5;
-    const heading = startLeft
-      ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.4
-      : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-
-    critter = new BalloonDog({
-      position: new THREE.Vector3(x, 0, z),
-      heading,
-    });
-    critter.networkId = nextEntityId++;
-    scene.add(critter.group);
-    animals.push(critter);
+  if (currentBiome === 'temperate') {
+    if (Math.random() < 0.5) {
+      critter = new BalloonSquirrel({ position: pos, heading, isBonus: true });
+    } else {
+      critter = new BalloonHare({ position: pos, heading, isBonus: true });
+    }
+  } else if (currentBiome === 'tropical') {
+    if (Math.random() < 0.5) {
+      critter = new BalloonMonkey({ position: pos, heading, isBonus: true });
+    } else {
+      critter = new BalloonSnake({ position: pos, heading, isBonus: true });
+    }
   } else {
-    const startLeft = Math.random() < 0.5;
-    const x = startLeft ? FIELD_BOUNDS.minX + 0.2 : FIELD_BOUNDS.maxX - 0.2;
-    const z = -4.0 - Math.random() * 7.5;
-    const heading = startLeft
-      ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.4
-      : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4;
-
-    critter = new BalloonDuck({
-      position: new THREE.Vector3(x, 0, z),
-      heading,
-    });
-    critter.networkId = nextEntityId++;
-    scene.add(critter.group);
-    animals.push(critter);
+    // mountain
+    if (Math.random() < 0.5) {
+      critter = new BalloonHawk({
+        position: new THREE.Vector3(x, 2.4 + Math.random() * 0.8, z),
+        heading,
+        isBonus: true,
+      });
+    } else {
+      critter = new BalloonMarmot({ position: pos, heading, isBonus: true });
+    }
   }
 
+  critter.networkId = nextEntityId++;
+  scene.add(critter.group);
+  animals.push(critter);
   return critter;
 }
 
@@ -429,15 +417,14 @@ function clearAllAnimals() {
   }
   animals.length = 0;
   guestEntities.clear();
+  activeBoss = null;
   activeBear = null;
 }
 
 // Initial gallery wildlife
+forest.setBiome('temperate');
 for (let i = 0; i < TARGET_DEER_COUNT; i++) {
   spawnDeer(false);
-}
-for (let i = 0; i < TARGET_RABBIT_COUNT; i++) {
-  spawnRabbit(false);
 }
 
 // --- Match Progression ---
@@ -445,32 +432,46 @@ function startMatch() {
   if (!network.isHost) return;
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
-  clearAllAnimals();
-  for (let i = 0; i < TARGET_DEER_COUNT; i++) {
-    spawnDeer(false);
-  }
-  for (let i = 0; i < TARGET_RABBIT_COUNT; i++) {
-    spawnRabbit(false);
-  }
   startRound(1);
 }
 
 function startRound(roundNum) {
   if (!network.isHost) return;
   currentRound = roundNum;
-  roundTimer = 45.0;
+  roundTimer = 40.0;
   lastTickSecond = -1;
-  gameState = roundNum === 1 ? 'ROUND_1' : roundNum === 2 ? 'ROUND_2' : 'ROUND_3';
+  clearAllAnimals();
 
+  let roundHeader = 'R1 TEMPERATE';
+  let statusText = 'ROUND 1/3: HUNT WHITETAIL BUCKS! WATCH FOR DOES!';
+
+  if (roundNum === 1) {
+    currentBiome = 'temperate';
+    gameState = 'ROUND_1';
+    roundHeader = 'R1 TEMPERATE';
+    statusText = 'ROUND 1/3: HUNT WHITETAIL BUCKS! WATCH FOR DOES!';
+  } else if (roundNum === 2) {
+    currentBiome = 'tropical';
+    gameState = 'ROUND_2';
+    roundHeader = 'R2 TROPICAL';
+    statusText = 'ROUND 2/3: HUNT JUNGLE STAGS! WATCH FOR HINDS!';
+  } else {
+    currentBiome = 'mountain';
+    gameState = 'ROUND_3';
+    roundHeader = 'R3 MOUNTAINS';
+    statusText = 'ROUND 3/3: HUNT BIGHORN RAMS! WATCH FOR EWES!';
+  }
+
+  forest.setBiome(currentBiome);
   scoreboard.setTargetVisible(false);
   scoreboard.setData({
-    round: `ROUND ${currentRound}/3`,
+    round: roundHeader,
     scores: playerScores,
     allPops: playerPops,
     score: playerScores[network.playerId] || 0,
     pops: playerPops[network.playerId] || 0,
     timeLeft: roundTimer,
-    statusText: `ROUND ${currentRound}/3: HUNT BUCKS! WATCH FOR DOES!`,
+    statusText,
     statusColor: '#fbbf24',
     isMultiplayer: network.isMultiplayer,
     localPlayerId: network.playerId,
@@ -479,70 +480,122 @@ function startRound(roundNum) {
   });
 
   sound.playStartFanfare();
+
+  for (let i = 0; i < TARGET_DEER_COUNT; i++) {
+    spawnDeer(false);
+  }
 }
 
-function startBearAttack() {
+function startBonus(roundNum) {
   if (!network.isHost) return;
-  gameState = 'BEAR_ATTACK';
-  roundTimer = 0;
-  lastTickSecond = -1;
-
-  clearAllAnimals();
-
-  scoreboard.setTargetVisible(false);
-  scoreboard.setData({
-    round: 'BEAR ATTACK!',
-    scores: playerScores,
-    allPops: playerPops,
-    score: playerScores[network.playerId] || 0,
-    pops: playerPops[network.playerId] || 0,
-    timeLeft: 0,
-    statusText: 'BEAR ATTACK! STOP IT BEFORE THE COUNTER!',
-    statusColor: '#ef4444',
-  });
-
-  sound.playBearRoar();
-
-  // Spawn Boss Bear with HP scaling according to connected players (12, 18, or 24 HP)
-  activeBear = new BalloonBear({
-    position: new THREE.Vector3(0, 0, -14.5),
-    playerCount: network.activePlayers.length,
-  });
-  activeBear.networkId = nextEntityId++;
-  scene.add(activeBear.group);
-  animals.push(activeBear);
-}
-
-function startBonusRound() {
-  if (!network.isHost) return;
-  gameState = 'BONUS_ROUND';
   roundTimer = 20.0;
   lastTickSecond = -1;
   bonusSpawnTimer = 0;
-
   clearAllAnimals();
+
+  let roundHeader = 'BONUS: SQUIRREL/HARE';
+  let statusText = 'BONUS ROUND: POP FAST SQUIRRELS & HARES! (+50)';
+
+  if (roundNum === 1) {
+    gameState = 'BONUS_1';
+    roundHeader = 'BONUS: SQUIRREL/HARE';
+    statusText = 'BEAR DEFEATED! BONUS: POP FAST SQUIRRELS & HARES! (+50)';
+  } else if (roundNum === 2) {
+    gameState = 'BONUS_2';
+    roundHeader = 'BONUS: MONKEY/SNAKE';
+    statusText = 'GORILLA DEFEATED! BONUS: POP MONKEYS & SLITHERING SNAKES! (+50)';
+  } else {
+    gameState = 'BONUS_3';
+    roundHeader = 'BONUS: HAWK/MARMOT';
+    statusText = 'YETI DEFEATED! BONUS: POP ALPINE HAWKS & MARMOTS! (+50)';
+  }
 
   scoreboard.setTargetVisible(false);
   scoreboard.setData({
-    round: 'BONUS (20s)',
+    round: roundHeader,
     scores: playerScores,
     allPops: playerPops,
     score: playerScores[network.playerId] || 0,
     pops: playerPops[network.playerId] || 0,
     timeLeft: roundTimer,
-    statusText: '20s BONUS FRENZY! POP CRITTERS!',
+    statusText,
     statusColor: '#38bdf8',
   });
 
-  sound.playStartFanfare();
+  sound.playBonusDing();
 
-  for (let i = 0; i < TARGET_BONUS_CRITTERS; i++) {
+  for (let i = 0; i < 4; i++) {
     spawnBonusCritter();
   }
 }
 
+function startBossAttack(roundNum) {
+  if (!network.isHost) return;
+  clearAllAnimals();
+  roundTimer = 0;
+  lastTickSecond = -1;
+
+  let roundHeader = 'GRIZZLY ATTACK!';
+  let statusText = 'GRIZZLY ATTACK! STOP IT BEFORE THE COUNTER!';
+  let bossKind = 'bear';
+
+  if (roundNum === 1) {
+    gameState = 'BOSS_1';
+    roundHeader = 'GRIZZLY ATTACK!';
+    statusText = 'GRIZZLY ATTACK! STOP IT BEFORE THE COUNTER!';
+    bossKind = 'bear';
+    sound.playBearRoar();
+    activeBoss = new BalloonBear({
+      position: new THREE.Vector3(0, 0, -14.5),
+      playerCount: network.activePlayers.length,
+    });
+  } else if (roundNum === 2) {
+    gameState = 'BOSS_2';
+    roundHeader = 'GORILLA ATTACK!';
+    statusText = 'GORILLA ATTACK! STOP IT BEFORE THE COUNTER!';
+    bossKind = 'gorilla';
+    sound.playGorillaChestBeat();
+    sound.playGorillaRoar();
+    activeBoss = new BalloonGorilla({
+      position: new THREE.Vector3(0, 0, -14.5),
+      playerCount: network.activePlayers.length,
+    });
+  } else {
+    gameState = 'BOSS_3';
+    roundHeader = 'YETI ATTACK!';
+    statusText = 'YETI ATTACK! STOP IT BEFORE THE COUNTER!';
+    bossKind = 'yeti';
+    sound.playYetiRoar();
+    activeBoss = new BalloonYeti({
+      position: new THREE.Vector3(0, 0, -14.5),
+      playerCount: network.activePlayers.length,
+    });
+  }
+
+  activeBear = activeBoss;
+  scoreboard.setTargetVisible(false);
+  scoreboard.setData({
+    round: roundHeader,
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText,
+    statusColor: '#ef4444',
+  });
+
+  activeBoss.networkId = nextEntityId++;
+  scene.add(activeBoss.group);
+  animals.push(activeBoss);
+}
+
+function startBearAttack() {
+  startBossAttack(1);
+}
+
 function handleStartTargetHit(shooterPlayerId = 1) {
-  particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 50);
+  particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 24);
   sound.playBalloonPop(true);
 
   if (!network.isHost) return;
@@ -569,13 +622,13 @@ function executeFx(fx) {
   }
 
   if (fx.fxType === 'start_target') {
-    particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 50);
+    particles.spawnPopBurst(new THREE.Vector3(0, 1.48, -2.4), 0xef233c, 24);
     sound.playBalloonPop(true);
     return;
   }
 
   if (fx.fxType === 'wound') {
-    particles.spawnAirLeakPuff(point, fx.color || 0xffffff);
+    particles.spawnAirLeakPuff(point, fx.color || 0xffffff, 14);
     particles.spawnScorePopup(point, fx.text, fx.textColor || '#f97316');
     scoreboard.setData({
       scores: playerScores,
@@ -585,18 +638,29 @@ function executeFx(fx) {
       statusText: fx.text,
       statusColor: fx.textColor || '#f97316',
     });
-    if (fx.sound === 'bear_flinch') {
-      sound.playBearRoar();
+    if (
+      fx.sound === 'bear_flinch' ||
+      fx.sound === 'gorilla_flinch' ||
+      fx.sound === 'yeti_flinch' ||
+      fx.sound === 'boss_flinch'
+    ) {
+      sound.playBossRoar(fx.kind);
     }
   } else if (fx.fxType === 'kill') {
-    const burstCount = fx.kind === 'bear' ? 85 : 45;
+    const isBoss = fx.kind === 'bear' || fx.kind === 'gorilla' || fx.kind === 'yeti';
+    const burstCount = isBoss ? 45 : 24;
     particles.spawnPopBurst(point, fx.color || 0xd97706, burstCount);
     particles.spawnScorePopup(point, fx.text, fx.textColor || '#38bdf8');
 
     if (fx.sound === 'doe_fail') {
       sound.playDoeDeflate();
       sound.playEliminatedBuzzer();
-    } else if (fx.sound === 'bear_slain') {
+    } else if (
+      fx.sound === 'bear_slain' ||
+      fx.sound === 'gorilla_slain' ||
+      fx.sound === 'yeti_slain' ||
+      fx.sound === 'boss_slain'
+    ) {
       sound.playBalloonPop(true);
       sound.playBonusDing();
       sound.playRoundComplete();
@@ -639,8 +703,13 @@ function handleAuthoritativeShot(shot) {
     gameState === 'ROUND_1' ||
     gameState === 'ROUND_2' ||
     gameState === 'ROUND_3' ||
+    gameState === 'BOSS_1' ||
+    gameState === 'BOSS_2' ||
+    gameState === 'BOSS_3' ||
     gameState === 'BEAR_ATTACK' ||
-    gameState === 'BONUS_ROUND';
+    gameState === 'BONUS_1' ||
+    gameState === 'BONUS_2' ||
+    gameState === 'BONUS_3';
 
   if (shot.targetId && isActiveCombat) {
     const targetAnimal = animals.find((a) => a.networkId === shot.targetId && a.isAlive);
@@ -654,8 +723,9 @@ function handleAuthoritativeShot(shot) {
           playerPops[shooterId] = (playerPops[shooterId] || 0) + 1;
         }
 
-        // BEAR SLAIN: +500 to killer, +200 SURVIVAL BONUS to all other active players!
-        if (popData.kind === 'bear' && popData.isFatal) {
+        // BOSS SLAIN: +500 to killer, +200 SURVIVAL BONUS to all other active players!
+        const isBossKind = popData.kind === 'bear' || popData.kind === 'gorilla' || popData.kind === 'yeti';
+        if (isBossKind && popData.isFatal) {
           network.activePlayers.forEach((pid) => {
             if (pid !== shooterId) {
               playerScores[pid] = (playerScores[pid] || 0) + 200;
@@ -674,7 +744,7 @@ function handleAuthoritativeShot(shot) {
           point: [popData.position.x, popData.position.y, popData.position.z],
           color: popData.color,
           text: fullBonusText,
-          textColor: popData.kind === 'doe' ? '#ef4444' : cfg.colorCss,
+          textColor: (popData.kind === 'doe' || popData.kind === 'hind' || popData.kind === 'ewe') ? '#ef4444' : cfg.colorCss,
           origin: shot.origin,
           hitPoint: shot.hitPoint,
           isBuck: popData.isBuck,
@@ -686,11 +756,15 @@ function handleAuthoritativeShot(shot) {
         executeFx(fxPayload);
         network.broadcast(fxPayload);
 
-        // Bear defeated -> Transition to Bonus Round!
-        if (popData.kind === 'bear' && popData.isFatal && gameState === 'BEAR_ATTACK') {
+        // Boss defeated -> Transition to corresponding Bonus round!
+        if (isBossKind && popData.isFatal) {
           setTimeout(() => {
-            if (gameState === 'BEAR_ATTACK') {
-              startBonusRound();
+            if (gameState === 'BOSS_1' || gameState === 'BEAR_ATTACK') {
+              startBonus(1);
+            } else if (gameState === 'BOSS_2') {
+              startBonus(2);
+            } else if (gameState === 'BOSS_3') {
+              startBonus(3);
             }
           }, 800);
         }
@@ -768,9 +842,10 @@ function broadcastHostSnapshot() {
     type: 'state',
     gameState,
     currentRound,
+    biome: currentBiome,
     timeLeft: roundTimer,
     targetVisible: scoreboard.isTargetActive(),
-    targetLabel: 'SHOOT FOR NEXT ROUND!',
+    targetLabel: scoreboard.targetLabel || 'SHOOT FOR NEXT ROUND!',
     scores: playerScores,
     allPops: playerPops,
     activePlayers: network.activePlayers,
@@ -788,8 +863,28 @@ function applyHostSnapshot(data) {
   playerScores = { ...data.scores };
   playerPops = { ...data.allPops };
 
+  if (data.biome && data.biome !== currentBiome) {
+    currentBiome = data.biome;
+    forest.setBiome(currentBiome);
+  }
+
+  let roundHeader = `ROUND ${currentRound}/3`;
+  if (gameState === 'ROUND_1') roundHeader = 'R1 TEMPERATE';
+  else if (gameState === 'BOSS_1' || gameState === 'BEAR_ATTACK') roundHeader = 'GRIZZLY ATTACK!';
+  else if (gameState === 'BONUS_1') roundHeader = 'BONUS: SQUIRREL/HARE';
+  else if (gameState === 'INTERMISSION_1') roundHeader = 'R1 COMPLETE';
+  else if (gameState === 'ROUND_2') roundHeader = 'R2 TROPICAL';
+  else if (gameState === 'BOSS_2') roundHeader = 'GORILLA ATTACK!';
+  else if (gameState === 'BONUS_2') roundHeader = 'BONUS: MONKEY/SNAKE';
+  else if (gameState === 'INTERMISSION_2') roundHeader = 'R2 COMPLETE';
+  else if (gameState === 'ROUND_3') roundHeader = 'R3 MOUNTAINS';
+  else if (gameState === 'BOSS_3') roundHeader = 'YETI ATTACK!';
+  else if (gameState === 'BONUS_3') roundHeader = 'BONUS: HAWK/MARMOT';
+  else if (gameState === 'MATCH_COMPLETE') roundHeader = 'MATCH COMPLETE';
+  else if (gameState === 'GAME_OVER') roundHeader = 'GAME OVER';
+
   scoreboard.setData({
-    round: gameState === 'BEAR_ATTACK' ? 'BEAR ATTACK!' : gameState === 'BONUS_ROUND' ? 'BONUS (20s)' : `ROUND ${currentRound}/3`,
+    round: roundHeader,
     timeLeft: data.timeLeft,
     scores: playerScores,
     allPops: playerPops,
@@ -815,6 +910,18 @@ function applyHostSnapshot(data) {
           playerCount: network.activePlayers.length,
         });
         a.setHp(e.hp, e.maxHp);
+      } else if (e.kind === 'gorilla') {
+        a = new BalloonGorilla({
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          playerCount: network.activePlayers.length,
+        });
+        a.setHp(e.hp, e.maxHp);
+      } else if (e.kind === 'yeti') {
+        a = new BalloonYeti({
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          playerCount: network.activePlayers.length,
+        });
+        a.setHp(e.hp, e.maxHp);
       } else if (e.kind === 'buck' || e.kind === 'doe') {
         a = new BalloonDeer({
           isBuck: e.isBuck,
@@ -822,21 +929,64 @@ function applyHostSnapshot(data) {
           heading: e.heading,
           color: e.color,
           initialState: e.state,
+          biome: 'temperate',
         });
-      } else if (e.kind === 'rabbit') {
-        a = new BalloonRabbit({
+      } else if (e.kind === 'stag' || e.kind === 'hind') {
+        a = new BalloonDeer({
+          isBuck: e.isBuck,
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          heading: e.heading,
+          color: e.color,
+          initialState: e.state,
+          biome: 'tropical',
+        });
+      } else if (e.kind === 'ram' || e.kind === 'ewe') {
+        a = new BalloonDeer({
+          isBuck: e.isBuck,
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          heading: e.heading,
+          color: e.color,
+          initialState: e.state,
+          biome: 'mountain',
+        });
+      } else if (e.kind === 'squirrel') {
+        a = new BalloonSquirrel({
           position: new THREE.Vector3(e.x, e.y, e.z),
           heading: e.heading,
           color: e.color,
         });
-      } else if (e.kind === 'dog') {
-        a = new BalloonDog({
+      } else if (e.kind === 'hare' || e.kind === 'rabbit') {
+        a = new BalloonHare({
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          heading: e.heading,
+          color: e.color,
+        });
+      } else if (e.kind === 'monkey') {
+        a = new BalloonMonkey({
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          heading: e.heading,
+          color: e.color,
+        });
+      } else if (e.kind === 'snake') {
+        a = new BalloonSnake({
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          heading: e.heading,
+          color: e.color,
+        });
+      } else if (e.kind === 'hawk' || e.kind === 'duck') {
+        a = new BalloonHawk({
+          position: new THREE.Vector3(e.x, e.y, e.z),
+          heading: e.heading,
+          color: e.color,
+        });
+      } else if (e.kind === 'marmot') {
+        a = new BalloonMarmot({
           position: new THREE.Vector3(e.x, e.y, e.z),
           heading: e.heading,
           color: e.color,
         });
       } else {
-        a = new BalloonDuck({
+        a = new BalloonSquirrel({
           position: new THREE.Vector3(e.x, e.y, e.z),
           heading: e.heading,
           color: e.color,
@@ -856,7 +1006,8 @@ function applyHostSnapshot(data) {
       a.isAlive = true;
       if (e.state) a.state = e.state;
       if (e.scale) a.group.scale.setScalar(e.scale);
-      if (e.kind === 'bear' && a.setHp) {
+      const isBossKind = e.kind === 'bear' || e.kind === 'gorilla' || e.kind === 'yeti';
+      if (isBossKind && a.setHp) {
         a.setHp(e.hp, e.maxHp);
       }
     }
@@ -1019,6 +1170,7 @@ async function startXR(mode) {
     if (hudEl) hudEl.style.display = 'none';
 
     await renderer.xr.setSession(session);
+    if (renderer.xr.setFoveation) renderer.xr.setFoveation(1.0);
     statusEl.textContent = `Running in ${isAR ? 'AR (Passthrough Gallery)' : 'VR'} mode on Quest 3.`;
   } catch (err) {
     statusEl.textContent = `Failed to start ${mode}: ${err.message}`;
@@ -1163,6 +1315,10 @@ renderer.setAnimationLoop(() => {
   // 1. Timed Round State Machine (Host Authoritative)
   const isHuntingRound =
     gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3';
+  const isBossCombat =
+    gameState === 'BOSS_1' || gameState === 'BOSS_2' || gameState === 'BOSS_3' || gameState === 'BEAR_ATTACK';
+  const isBonusRound =
+    gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3';
 
   if (network.isHost) {
     if (isHuntingRound) {
@@ -1177,43 +1333,38 @@ renderer.setAnimationLoop(() => {
       if (roundTimer <= 0) {
         roundTimer = 0;
         if (gameState === 'ROUND_1') {
-          gameState = 'INTERMISSION_1';
-          sound.playRoundComplete();
-          scoreboard.setData({
-            timeLeft: 0,
-            statusText: 'ROUND 1 COMPLETE! SHOOT TARGET FOR ROUND 2',
-            statusColor: '#4ade80',
-          });
-          scoreboard.setTargetVisible(true, 'ROUND 2');
+          startBossAttack(1);
         } else if (gameState === 'ROUND_2') {
-          gameState = 'INTERMISSION_2';
-          sound.playRoundComplete();
-          scoreboard.setData({
-            timeLeft: 0,
-            statusText: 'ROUND 2 COMPLETE! SHOOT TARGET FOR ROUND 3',
-            statusColor: '#4ade80',
-          });
-          scoreboard.setTargetVisible(true, 'ROUND 3');
+          startBossAttack(2);
         } else if (gameState === 'ROUND_3') {
-          startBearAttack();
+          startBossAttack(3);
         }
       } else {
         scoreboard.setData({ timeLeft: roundTimer });
       }
-    } else if (gameState === 'BEAR_ATTACK') {
-      if (activeBear && activeBear.hasReachedCounter) {
-        sound.playBearAttack();
+    } else if (isBossCombat) {
+      const currentBoss = activeBoss || activeBear;
+      if (currentBoss && currentBoss.hasReachedCounter) {
+        sound.playBossAttack(currentBoss.kind);
         sound.playEliminatedBuzzer();
         gameState = 'GAME_OVER';
+
+        let failText = 'MAULED BY THE BEAR!';
+        if (currentBoss.kind === 'gorilla') {
+          failText = 'SMASHED BY THE GORILLA!';
+        } else if (currentBoss.kind === 'yeti') {
+          failText = 'FROZEN BY THE YETI!';
+        }
+
         scoreboard.setData({
           round: 'GAME OVER',
           timeLeft: 0,
-          statusText: 'MAULED BY THE BEAR! GAME OVER',
+          statusText: failText,
           statusColor: '#ef4444',
         });
         scoreboard.setTargetVisible(true, 'PLAY AGAIN');
       }
-    } else if (gameState === 'BONUS_ROUND') {
+    } else if (isBonusRound) {
       roundTimer -= dt;
       const currentSec = Math.ceil(roundTimer);
 
@@ -1224,53 +1375,77 @@ renderer.setAnimationLoop(() => {
 
       if (roundTimer <= 0) {
         roundTimer = 0;
-        gameState = 'MATCH_COMPLETE';
-        sound.playRoundComplete();
-        clearAllAnimals();
-
-        // Calculate Winner for 3-Player or High Score for Solo
-        let finalStatusText = '';
-        let finalStatusColor = '#4ade80';
-
-        if (network.isMultiplayer) {
-          let maxS = -99999;
-          let winners = [];
-          network.activePlayers.forEach((pid) => {
-            const s = playerScores[pid] || 0;
-            if (s > maxS) {
-              maxS = s;
-              winners = [pid];
-            } else if (s === maxS) {
-              winners.push(pid);
-            }
+        if (gameState === 'BONUS_1') {
+          gameState = 'INTERMISSION_1';
+          sound.playRoundComplete();
+          clearAllAnimals();
+          scoreboard.setData({
+            round: 'R1 COMPLETE',
+            timeLeft: 0,
+            statusText: 'ROUND 1 COMPLETE! SHOOT TARGET FOR ROUND 2: TROPICAL',
+            statusColor: '#4ade80',
           });
+          scoreboard.setTargetVisible(true, 'ROUND 2: TROPICAL');
+        } else if (gameState === 'BONUS_2') {
+          gameState = 'INTERMISSION_2';
+          sound.playRoundComplete();
+          clearAllAnimals();
+          scoreboard.setData({
+            round: 'R2 COMPLETE',
+            timeLeft: 0,
+            statusText: 'ROUND 2 COMPLETE! SHOOT TARGET FOR ROUND 3: MOUNTAINS',
+            statusColor: '#4ade80',
+          });
+          scoreboard.setTargetVisible(true, 'ROUND 3: MOUNTAINS');
+        } else if (gameState === 'BONUS_3') {
+          gameState = 'MATCH_COMPLETE';
+          sound.playRoundComplete();
+          clearAllAnimals();
 
-          if (winners.length > 1) {
-            finalStatusText = `TIE GAME! ${maxS} PTS`;
+          // Calculate Winner for 3-Player or High Score for Solo
+          let finalStatusText = '';
+          let finalStatusColor = '#4ade80';
+
+          if (network.isMultiplayer) {
+            let maxS = -99999;
+            let winners = [];
+            network.activePlayers.forEach((pid) => {
+              const s = playerScores[pid] || 0;
+              if (s > maxS) {
+                maxS = s;
+                winners = [pid];
+              } else if (s === maxS) {
+                winners.push(pid);
+              }
+            });
+
+            if (winners.length > 1) {
+              finalStatusText = `TIE GAME! ${maxS} PTS`;
+            } else {
+              const winnerId = winners[0];
+              const wCfg = PLAYER_CONFIGS[winnerId] || PLAYER_CONFIGS[1];
+              finalStatusText = `👑 ${wCfg.label} WINS! ${maxS} PTS`;
+              finalStatusColor = wCfg.colorCss;
+            }
           } else {
-            const winnerId = winners[0];
-            const wCfg = PLAYER_CONFIGS[winnerId] || PLAYER_CONFIGS[1];
-            finalStatusText = `👑 ${wCfg.label} WINS! ${maxS} PTS`;
-            finalStatusColor = wCfg.colorCss;
+            const high = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
+            const p1Score = playerScores[1] || 0;
+            if (p1Score > high) {
+              localStorage.setItem('balloon_buck_high', p1Score.toString());
+            }
+            finalStatusText = `MATCH COMPLETE! FINAL SCORE: ${p1Score}`;
           }
-        } else {
-          const high = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
-          const p1Score = playerScores[1] || 0;
-          if (p1Score > high) {
-            localStorage.setItem('balloon_buck_high', p1Score.toString());
-          }
-          finalStatusText = `MATCH COMPLETE! FINAL SCORE: ${p1Score}`;
-        }
 
-        scoreboard.setData({
-          round: 'MATCH COMPLETE',
-          timeLeft: 0,
-          statusText: finalStatusText,
-          statusColor: finalStatusColor,
-          scores: playerScores,
-          allPops: playerPops,
-        });
-        scoreboard.setTargetVisible(true, 'PLAY AGAIN');
+          scoreboard.setData({
+            round: 'MATCH COMPLETE',
+            timeLeft: 0,
+            statusText: finalStatusText,
+            statusColor: finalStatusColor,
+            scores: playerScores,
+            allPops: playerPops,
+          });
+          scoreboard.setTargetVisible(true, 'PLAY AGAIN');
+        }
       } else {
         scoreboard.setData({ timeLeft: roundTimer });
       }
@@ -1279,22 +1454,17 @@ renderer.setAnimationLoop(() => {
     // 2. Animal Population Spawning & Management (Host Only)
     if (isHuntingRound || gameState === 'IDLE' || gameState.startsWith('INTERMISSION')) {
       deerSpawnTimer += dt;
-      const activeDeerCount = animals.filter((a) => a.isAlive && a.kind !== 'rabbit').length;
+      const activeDeerCount = animals.filter(
+        (a) => a.isAlive && a.kind !== 'bear' && a.kind !== 'gorilla' && a.kind !== 'yeti'
+      ).length;
       if (deerSpawnTimer > 1.2 && activeDeerCount < TARGET_DEER_COUNT) {
         spawnDeer(true);
         deerSpawnTimer = 0;
       }
-
-      rabbitSpawnTimer += dt;
-      const activeRabbitCount = animals.filter((a) => a.isAlive && a.kind === 'rabbit').length;
-      if (rabbitSpawnTimer > 1.6 && activeRabbitCount < TARGET_RABBIT_COUNT) {
-        spawnRabbit(false);
-        rabbitSpawnTimer = 0;
-      }
-    } else if (gameState === 'BONUS_ROUND') {
+    } else if (isBonusRound) {
       bonusSpawnTimer += dt;
       const activeCritterCount = animals.filter((a) => a.isAlive).length;
-      if (bonusSpawnTimer > 0.35 && activeCritterCount < TARGET_BONUS_CRITTERS) {
+      if (bonusSpawnTimer > 0.4 && activeCritterCount < TARGET_BONUS_CRITTERS) {
         spawnBonusCritter();
         bonusSpawnTimer = 0;
       }

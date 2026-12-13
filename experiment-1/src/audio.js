@@ -16,6 +16,8 @@ class SoundEngine {
       return;
     }
 
+    if (typeof window === 'undefined') return;
+
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) return;
 
@@ -510,49 +512,50 @@ class SoundEngine {
     osc.stop(now + 0.16);
   }
 
-  // --- Deep Bear Roar / Growl ---
+  // --- Deep Multi-Formant Grizzly Bear Roar ---
   playBearRoar() {
     this.ensureContext();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const duration = 1.35;
+    const duration = 1.45;
 
-    // Low guttural detuned sawtooth oscillators
+    // Dual detuned low sawtooths: ~68 -> 46 Hz with gentle growl swell
     const osc1 = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     osc1.type = 'sawtooth';
     osc2.type = 'sawtooth';
 
-    osc1.frequency.setValueAtTime(75, now);
-    osc1.frequency.linearRampToValueAtTime(95, now + 0.35);
-    osc1.frequency.exponentialRampToValueAtTime(42, now + duration);
+    osc1.frequency.setValueAtTime(68, now);
+    osc1.frequency.linearRampToValueAtTime(76, now + 0.3);
+    osc1.frequency.exponentialRampToValueAtTime(46, now + duration);
 
-    osc2.frequency.setValueAtTime(71, now);
-    osc2.frequency.linearRampToValueAtTime(90, now + 0.35);
-    osc2.frequency.exponentialRampToValueAtTime(39, now + duration);
+    osc2.frequency.setValueAtTime(64, now);
+    osc2.frequency.linearRampToValueAtTime(71, now + 0.3);
+    osc2.frequency.exponentialRampToValueAtTime(43, now + duration);
 
-    // Guttural flutter LFO
+    // ~26 Hz guttural vocal-cord AM/FM rasp
     const lfo = this.ctx.createOscillator();
     lfo.frequency.setValueAtTime(26, now);
-    lfo.frequency.linearRampToValueAtTime(16, now + duration);
+    lfo.frequency.linearRampToValueAtTime(18, now + duration);
 
-    const lfoGain = this.ctx.createGain();
-    lfoGain.gain.setValueAtTime(30, now);
-    lfo.connect(lfoGain);
-    lfoGain.connect(osc1.frequency);
-    lfoGain.connect(osc2.frequency);
+    const lfoGainFM = this.ctx.createGain();
+    lfoGainFM.gain.setValueAtTime(28, now);
+    lfo.connect(lfoGainFM);
+    lfoGainFM.connect(osc1.frequency);
+    lfoGainFM.connect(osc2.frequency);
 
+    // Formant-filtered throat resonance
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(520, now);
-    filter.frequency.linearRampToValueAtTime(750, now + 0.3);
-    filter.frequency.exponentialRampToValueAtTime(180, now + duration);
-    filter.Q.setValueAtTime(3.8, now);
+    filter.frequency.setValueAtTime(540, now);
+    filter.frequency.linearRampToValueAtTime(820, now + 0.3);
+    filter.frequency.exponentialRampToValueAtTime(190, now + duration);
+    filter.Q.setValueAtTime(3.6, now);
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.7, now + 0.1);
-    gain.gain.setValueAtTime(0.65, now + duration - 0.3);
+    gain.gain.linearRampToValueAtTime(0.75, now + 0.1);
+    gain.gain.setValueAtTime(0.7, now + duration - 0.3);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     osc1.connect(filter);
@@ -567,17 +570,20 @@ class SoundEngine {
     osc1.stop(now + duration);
     osc2.stop(now + duration);
 
-    // Rumbles and breath noise
+    // Bandpass throat-air roar noise
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const noiseFilter = this.ctx.createBiquadFilter();
     noiseFilter.type = 'bandpass';
-    noiseFilter.frequency.setValueAtTime(280, now);
-    noiseFilter.Q.setValueAtTime(1.8, now);
+    noiseFilter.frequency.setValueAtTime(520, now);
+    noiseFilter.frequency.linearRampToValueAtTime(720, now + 0.3);
+    noiseFilter.frequency.exponentialRampToValueAtTime(260, now + duration);
+    noiseFilter.Q.setValueAtTime(2.2, now);
 
     const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.28, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.9);
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.35, now + 0.1);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.95);
 
     noise.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
@@ -585,9 +591,31 @@ class SoundEngine {
 
     noise.start(now);
     noise.stop(now + duration);
+
+    // Deep sub-bass chest rumble
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(48, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + duration);
+
+    const subFilter = this.ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(110, now);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.55, now + 0.12);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    sub.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(this.masterGain);
+
+    sub.start(now);
+    sub.stop(now + duration);
   }
 
-  // --- Heavy Bear Attack Swipe / Maul ---
+  // --- Heavy Bear Attack Swipe / Maul Crash ---
   playBearAttack() {
     this.ensureContext();
     if (!this.ctx) return;
@@ -634,6 +662,421 @@ class SoundEngine {
 
     sub.start(now);
     sub.stop(now + 0.58);
+  }
+
+  // --- Gorilla Chest-Pounding: 5-6 Rapid Hollow Cupped-Hand Chest Thumps ---
+  playGorillaChestBeat() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const thumps = 6;
+
+    for (let i = 0; i < thumps; i++) {
+      const t = now + i * 0.092; // ~92ms apart (within 85-100ms)
+
+      // Hollow cupped-hand drop: 175 -> 85 Hz
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(175, t);
+      osc.frequency.exponentialRampToValueAtTime(85, t + 0.065);
+
+      const oscGain = this.ctx.createGain();
+      oscGain.gain.setValueAtTime(0.001, t);
+      oscGain.gain.linearRampToValueAtTime(0.75, t + 0.008);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+
+      osc.connect(oscGain);
+      oscGain.connect(this.masterGain);
+
+      osc.start(t);
+      osc.stop(t + 0.08);
+
+      // Snappy low-mid bandpass slap noise
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(420, t);
+      filter.Q.setValueAtTime(2.8, t);
+
+      const noiseGain = this.ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.001, t);
+      noiseGain.gain.linearRampToValueAtTime(0.48, t + 0.006);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(this.masterGain);
+
+      noise.start(t);
+      noise.stop(t + 0.05);
+    }
+  }
+
+  // --- Gorilla Bark-Bellow & Roar with Chest-Beat Lead-in ---
+  playGorillaRoar() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Chest-beat lead-in: 2 rapid cupped thumps
+    for (let i = 0; i < 2; i++) {
+      const t = now + i * 0.09;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(175, t);
+      osc.frequency.exponentialRampToValueAtTime(85, t + 0.06);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.7, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.075);
+    }
+
+    // 2. Fierce guttural primate bark-bellow
+    const roarStart = now + 0.18;
+    const roarDuration = 1.15;
+
+    // Formant-filtered sawtooth: 125 -> 220 -> 92 Hz
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(125, roarStart);
+    osc.frequency.linearRampToValueAtTime(220, roarStart + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(92, roarStart + roarDuration);
+
+    // 36 Hz vocal-fold flutter
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.setValueAtTime(36, roarStart);
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.setValueAtTime(28, roarStart);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    // Formant filter (open oral primate cavity)
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(850, roarStart);
+    formant.frequency.linearRampToValueAtTime(1150, roarStart + 0.25);
+    formant.frequency.exponentialRampToValueAtTime(650, roarStart + roarDuration);
+    formant.Q.setValueAtTime(3.2, roarStart);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, roarStart);
+    gain.gain.linearRampToValueAtTime(0.85, roarStart + 0.08);
+    gain.gain.setValueAtTime(0.75, roarStart + roarDuration - 0.25);
+    gain.gain.exponentialRampToValueAtTime(0.001, roarStart + roarDuration);
+
+    osc.connect(formant);
+    formant.connect(gain);
+    gain.connect(this.masterGain);
+
+    lfo.start(roarStart);
+    osc.start(roarStart);
+    lfo.stop(roarStart + roarDuration);
+    osc.stop(roarStart + roarDuration);
+
+    // Breathy aggressive hoot-scream noise
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const noiseFilter = this.ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(1100, roarStart);
+    noiseFilter.frequency.linearRampToValueAtTime(1450, roarStart + 0.25);
+    noiseFilter.frequency.exponentialRampToValueAtTime(700, roarStart + roarDuration);
+    noiseFilter.Q.setValueAtTime(2.2, roarStart);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, roarStart);
+    noiseGain.gain.linearRampToValueAtTime(0.38, roarStart + 0.08);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, roarStart + roarDuration * 0.85);
+
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(this.masterGain);
+
+    noise.start(roarStart);
+    noise.stop(roarStart + roarDuration);
+  }
+
+  // --- Gorilla Attack: Bark-Bellow + Heavy Ground-Pound Slam ---
+  playGorillaAttack() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // Primate roar burst
+    this.playGorillaRoar();
+
+    // Heavy ground-pound slam impact
+    const slamStart = now + 0.22;
+    const slamDuration = 0.6;
+
+    // Low-frequency boom (180 -> 32 Hz)
+    const boom = this.ctx.createOscillator();
+    boom.type = 'triangle';
+    boom.frequency.setValueAtTime(180, slamStart);
+    boom.frequency.exponentialRampToValueAtTime(32, slamStart + slamDuration);
+
+    const boomFilter = this.ctx.createBiquadFilter();
+    boomFilter.type = 'lowpass';
+    boomFilter.frequency.setValueAtTime(280, slamStart);
+
+    const boomGain = this.ctx.createGain();
+    boomGain.gain.setValueAtTime(0.001, slamStart);
+    boomGain.gain.linearRampToValueAtTime(1.1, slamStart + 0.015);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, slamStart + slamDuration);
+
+    boom.connect(boomFilter);
+    boomFilter.connect(boomGain);
+    boomGain.connect(this.masterGain);
+
+    boom.start(slamStart);
+    boom.stop(slamStart + slamDuration);
+
+    // Massive ground-slap noise transient
+    const slap = this.ctx.createBufferSource();
+    slap.buffer = this.noiseBuffer;
+
+    const slapFilter = this.ctx.createBiquadFilter();
+    slapFilter.type = 'bandpass';
+    slapFilter.frequency.setValueAtTime(320, slamStart);
+    slapFilter.Q.setValueAtTime(1.6, slamStart);
+
+    const slapGain = this.ctx.createGain();
+    slapGain.gain.setValueAtTime(0.001, slamStart);
+    slapGain.gain.linearRampToValueAtTime(0.9, slamStart + 0.01);
+    slapGain.gain.exponentialRampToValueAtTime(0.001, slamStart + 0.28);
+
+    slap.connect(slapFilter);
+    slapFilter.connect(slapGain);
+    slapGain.connect(this.masterGain);
+
+    slap.start(slamStart);
+    slap.stop(slamStart + 0.3);
+  }
+
+  // --- Yeti Roar: Haunting Dual-Layer Monster Bellow with Multi-Tap Canyon Echo ---
+  playYetiRoar() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const duration = 1.7;
+
+    // Echo bus connecting to dry master and multi-tap canyon echo lines
+    const echoBus = this.ctx.createGain();
+    echoBus.gain.setValueAtTime(0.85, now);
+    echoBus.connect(this.masterGain);
+
+    // Multi-tap canyon echo: 190ms & 390ms decaying echoes
+    const delay1 = this.ctx.createDelay();
+    delay1.delayTime.setValueAtTime(0.19, now);
+    const delay1Gain = this.ctx.createGain();
+    delay1Gain.gain.setValueAtTime(0.36, now);
+    delay1Gain.gain.exponentialRampToValueAtTime(0.001, now + duration + 1.8);
+
+    const fb1 = this.ctx.createGain();
+    fb1.gain.setValueAtTime(0.24, now);
+
+    echoBus.connect(delay1);
+    delay1.connect(delay1Gain);
+    delay1Gain.connect(this.masterGain);
+    delay1.connect(fb1);
+    fb1.connect(delay1);
+
+    const delay2 = this.ctx.createDelay();
+    delay2.delayTime.setValueAtTime(0.39, now);
+    const delay2Gain = this.ctx.createGain();
+    delay2Gain.gain.setValueAtTime(0.26, now);
+    delay2Gain.gain.exponentialRampToValueAtTime(0.001, now + duration + 2.2);
+
+    const fb2 = this.ctx.createGain();
+    fb2.gain.setValueAtTime(0.18, now);
+
+    echoBus.connect(delay2);
+    delay2.connect(delay2Gain);
+    delay2Gain.connect(this.masterGain);
+    delay2.connect(fb2);
+    fb2.connect(delay2);
+
+    // Layer A: Deep rumbling sub-growl (52 -> 74 -> 40 Hz)
+    const subOsc = this.ctx.createOscillator();
+    subOsc.type = 'sawtooth';
+    subOsc.frequency.setValueAtTime(52, now);
+    subOsc.frequency.linearRampToValueAtTime(74, now + 0.45);
+    subOsc.frequency.exponentialRampToValueAtTime(40, now + duration);
+
+    const subFilter = this.ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(260, now);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.8, now + 0.12);
+    subGain.gain.setValueAtTime(0.75, now + duration - 0.35);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    subOsc.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(echoBus);
+
+    subOsc.start(now);
+    subOsc.stop(now + duration);
+
+    // Layer B: Resonant high howling alpine shriek (440 -> 660 -> 260 Hz)
+    const howlOsc = this.ctx.createOscillator();
+    howlOsc.type = 'sawtooth';
+    howlOsc.frequency.setValueAtTime(440, now);
+    howlOsc.frequency.linearRampToValueAtTime(660, now + 0.45);
+    howlOsc.frequency.exponentialRampToValueAtTime(260, now + duration);
+
+    // Formant bandpass filter for howling resonance
+    const howlFilter = this.ctx.createBiquadFilter();
+    howlFilter.type = 'bandpass';
+    howlFilter.frequency.setValueAtTime(700, now);
+    howlFilter.frequency.linearRampToValueAtTime(950, now + 0.45);
+    howlFilter.frequency.exponentialRampToValueAtTime(480, now + duration);
+    howlFilter.Q.setValueAtTime(3.5, now);
+
+    const howlGain = this.ctx.createGain();
+    howlGain.gain.setValueAtTime(0.001, now);
+    howlGain.gain.linearRampToValueAtTime(0.55, now + 0.15);
+    howlGain.gain.setValueAtTime(0.5, now + duration - 0.4);
+    howlGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    howlOsc.connect(howlFilter);
+    howlFilter.connect(howlGain);
+    howlGain.connect(echoBus);
+
+    howlOsc.start(now);
+    howlOsc.stop(now + duration);
+
+    // Icy wind howl noise
+    const wind = this.ctx.createBufferSource();
+    wind.buffer = this.noiseBuffer;
+
+    const windFilter = this.ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.setValueAtTime(1600, now);
+    windFilter.frequency.linearRampToValueAtTime(2400, now + 0.4);
+    windFilter.frequency.exponentialRampToValueAtTime(800, now + duration);
+    windFilter.Q.setValueAtTime(3.0, now);
+
+    const windGain = this.ctx.createGain();
+    windGain.gain.setValueAtTime(0.001, now);
+    windGain.gain.linearRampToValueAtTime(0.32, now + 0.15);
+    windGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.9);
+
+    wind.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(echoBus);
+
+    wind.start(now);
+    wind.stop(now + duration);
+  }
+
+  // --- Yeti Attack: Glacial Stomp + Blizzard Crash ---
+  playYetiAttack() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    // Howling roar burst
+    this.playYetiRoar();
+
+    // 1. Heavy glacial stomp (140 -> 25 Hz)
+    const stomp = this.ctx.createOscillator();
+    stomp.type = 'sawtooth';
+    stomp.frequency.setValueAtTime(140, now + 0.15);
+    stomp.frequency.exponentialRampToValueAtTime(25, now + 0.7);
+
+    const stompFilter = this.ctx.createBiquadFilter();
+    stompFilter.type = 'lowpass';
+    stompFilter.frequency.setValueAtTime(300, now + 0.15);
+
+    const stompGain = this.ctx.createGain();
+    stompGain.gain.setValueAtTime(0.001, now + 0.15);
+    stompGain.gain.linearRampToValueAtTime(1.1, now + 0.17);
+    stompGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+
+    stomp.connect(stompFilter);
+    stompFilter.connect(stompGain);
+    stompGain.connect(this.masterGain);
+
+    stomp.start(now + 0.15);
+    stomp.stop(now + 0.72);
+
+    // 2. Cracking ice transient snaps
+    [0.15, 0.18, 0.23].forEach((snapT) => {
+      const snap = this.ctx.createBufferSource();
+      snap.buffer = this.noiseBuffer;
+
+      const snapFilter = this.ctx.createBiquadFilter();
+      snapFilter.type = 'bandpass';
+      snapFilter.frequency.setValueAtTime(2800, now + snapT);
+      snapFilter.Q.setValueAtTime(4.5, now + snapT);
+
+      const snapGain = this.ctx.createGain();
+      snapGain.gain.setValueAtTime(0.001, now + snapT);
+      snapGain.gain.linearRampToValueAtTime(0.45, now + snapT + 0.005);
+      snapGain.gain.exponentialRampToValueAtTime(0.001, now + snapT + 0.04);
+
+      snap.connect(snapFilter);
+      snapFilter.connect(snapGain);
+      snapGain.connect(this.masterGain);
+
+      snap.start(now + snapT);
+      snap.stop(now + snapT + 0.045);
+    });
+
+    // 3. Blizzard crash rushing wind swell
+    const blizzard = this.ctx.createBufferSource();
+    blizzard.buffer = this.noiseBuffer;
+
+    const blizzardFilter = this.ctx.createBiquadFilter();
+    blizzardFilter.type = 'bandpass';
+    blizzardFilter.frequency.setValueAtTime(1800, now + 0.15);
+    blizzardFilter.frequency.exponentialRampToValueAtTime(320, now + 0.8);
+    blizzardFilter.Q.setValueAtTime(1.8, now + 0.15);
+
+    const blizzardGain = this.ctx.createGain();
+    blizzardGain.gain.setValueAtTime(0.001, now + 0.15);
+    blizzardGain.gain.linearRampToValueAtTime(0.85, now + 0.22);
+    blizzardGain.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+
+    blizzard.connect(blizzardFilter);
+    blizzardFilter.connect(blizzardGain);
+    blizzardGain.connect(this.masterGain);
+
+    blizzard.start(now + 0.15);
+    blizzard.stop(now + 0.88);
+  }
+
+  // --- Dispatch Helpers for Biome Boss Audio ---
+  playBossRoar(kind = 'bear') {
+    if (kind === 'gorilla') {
+      this.playGorillaRoar();
+    } else if (kind === 'yeti') {
+      this.playYetiRoar();
+    } else {
+      this.playBearRoar();
+    }
+  }
+
+  playBossAttack(kind = 'bear') {
+    if (kind === 'gorilla') {
+      this.playGorillaAttack();
+    } else if (kind === 'yeti') {
+      this.playYetiAttack();
+    } else {
+      this.playBearAttack();
+    }
   }
 
   // --- Subtle Deer Snort (when startled) ---

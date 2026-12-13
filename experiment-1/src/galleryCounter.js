@@ -65,7 +65,6 @@ export class GalleryCounter {
     const topGeom = new THREE.BoxGeometry(counterWidth, 0.08, counterDepth);
     const topMesh = new THREE.Mesh(topGeom, this.woodPolished);
     topMesh.position.set(0, counterHeight, 0);
-    topMesh.receiveShadow = true;
     this.group.add(topMesh);
 
     // Brass front and side bevel trims
