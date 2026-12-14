@@ -256,13 +256,15 @@ export class TabletopHud3D {
       placementMode,
       roomCode,
       isMultiplayer,
+      fillWithAi = true,
+      maxHumanPlayers = 1,
       totalLaps,
     } = state;
 
     this.setButtonLabel('toggle_mode', gameMode === 'battle' ? 'MODE: BATTLE' : 'MODE: RACE');
     this.setButtonLabel('toggle_steer', steerMode === 'table' ? 'STEER: TABLE' : 'STEER: KART');
     this.setButtonLabel('toggle_place', placementMode ? 'LOCK TABLE' : 'MOVE TABLE');
-    this.setButtonLabel('race_action', racePhase === 'finished' ? 'PLAY AGAIN' : 'RESTART');
+    this.setButtonLabel('race_action', racePhase === 'lobby' ? 'START GAME' : (racePhase === 'finished' ? 'PLAY AGAIN' : 'RESTART'));
 
     const rouletteIdx = localKart?.rouletteTimer > 0 ? Math.floor(localKart.rouletteTimer * 12) % 7 : -1;
     const itemShown = localKart?.trailingItem || localKart?.item || (rouletteIdx >= 0
@@ -288,6 +290,8 @@ export class TabletopHud3D {
       sideLabel,
       placementMode,
       roomCode,
+      fillWithAi,
+      maxHumanPlayers,
       ranks: rankedKarts.map((k) => `${k.id}:${k.lap}:${k.balloons}:${k.hits}:${k.finished ? 1 : 0}`),
     });
     if (sig === this._lastSig) return;
@@ -322,7 +326,22 @@ export class TabletopHud3D {
     ctx.fillText(isMultiplayer ? `RM ${roomCode}` : `${Math.round(mapScale * 100)}%`, 288, 58);
     ctx.textAlign = 'left';
 
-    if (racePhase === 'countdown') {
+    if (racePhase === 'lobby') {
+      ctx.fillStyle = '#4ade80';
+      ctx.font = '900 48px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('READY', 159, 134);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '800 18px system-ui, sans-serif';
+      const pText = !fillWithAi
+        ? `${maxHumanPlayers}P HUMANS ONLY`
+        : (isMultiplayer ? 'MP + AI BOTS' : 'SOLO + AI BOTS');
+      ctx.fillText(pText, 159, 174);
+      ctx.fillStyle = '#fde047';
+      ctx.font = '700 16px system-ui, sans-serif';
+      ctx.fillText('CLICK START GAME', 159, 214);
+      ctx.textAlign = 'left';
+    } else if (racePhase === 'countdown') {
       const cdNum = Math.ceil(countdownVal);
       const cdText = cdNum > 0 ? String(cdNum) : 'GO!';
       ctx.fillStyle = cdNum > 0 ? '#fbbf24' : '#4ade80';

@@ -106,7 +106,7 @@ export function computeAiControl(kart, allKarts, track, scenery, items, racePhas
       const fwdX = -Math.sin(kart.heading);
       const fwdZ = -Math.cos(kart.heading);
       for (const other of allKarts) {
-        if (other.id === kart.id) continue;
+        if (!other.active || other.id === kart.id) continue;
         const dx = other.x - kart.x;
         const dz = other.z - kart.z;
         const d = Math.hypot(dx, dz);
@@ -118,7 +118,7 @@ export function computeAiControl(kart, allKarts, track, scenery, items, racePhas
     } else if (kart.item === 'banana') {
       // Drop banana if a rival is close behind
       for (const other of allKarts) {
-        if (other.id === kart.id) continue;
+        if (!other.active || other.id === kart.id) continue;
         if (Math.hypot(other.x - kart.x, other.z - kart.z) < 0.16) {
           fireJustPressed = true;
           break;
@@ -171,7 +171,7 @@ export function computeBattleAiControl(kart, allKarts, arena, items, racePhase, 
   if (!foundTarget) {
     let bestDist = Infinity;
     for (const other of allKarts) {
-      if (other.id === kart.id || other.eliminated) continue;
+      if (!other.active || other.id === kart.id || other.eliminated) continue;
       const d = Math.hypot(other.x - kart.x, other.z - kart.z);
       if (d < bestDist) {
         bestDist = d;
@@ -215,7 +215,7 @@ export function computeBattleAiControl(kart, allKarts, arena, items, racePhase, 
       if (!hitCenter && Math.abs(headingErr) < 0.35) fireJustPressed = true;
     } else if (kart.item === 'green_shell') {
       for (const other of allKarts) {
-        if (other.id === kart.id || other.eliminated) continue;
+        if (!other.active || other.id === kart.id || other.eliminated) continue;
         const dx = other.x - kart.x;
         const dz = other.z - kart.z;
         const d = Math.hypot(dx, dz);
@@ -226,7 +226,7 @@ export function computeBattleAiControl(kart, allKarts, arena, items, racePhase, 
       }
     } else if (kart.item === 'banana') {
       for (const other of allKarts) {
-        if (other.id === kart.id || other.eliminated) continue;
+        if (!other.active || other.id === kart.id || other.eliminated) continue;
         if (Math.hypot(other.x - kart.x, other.z - kart.z) < 0.18) {
           fireJustPressed = true;
           break;

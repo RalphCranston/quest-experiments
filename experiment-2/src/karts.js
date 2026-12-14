@@ -262,8 +262,8 @@ export function syncKartVisual(vis, state, camera, elapsed, dt, gameMode = 'race
   vis.root.position.set(state.x, state.y, state.z);
   vis.root.rotation.y = state.heading;
 
-  // Eliminated battle karts stay hidden or ghostly
-  vis.root.visible = !(gameMode === 'battle' && state.eliminated);
+  // Hide inactive slots (2P/3P humans-only) and eliminated battle karts
+  vis.root.visible = Boolean(state.active) && !(gameMode === 'battle' && state.eliminated);
 
   const targetScale = state.shrunkTimer > 0 ? 0.64 : 1.0;
   const curS = vis.root.scale.x;

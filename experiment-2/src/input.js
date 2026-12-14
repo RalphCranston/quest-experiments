@@ -75,7 +75,7 @@ export class InputManager {
     if (this.keys.has('KeyX')) yawDelta -= 1;
     if (this.keys.has('KeyC')) steerToggleBtn = true;
     if (this.keys.has('KeyT')) placeToggleBtn = true;
-    if (this.keys.has('KeyR')) restartBtn = true;
+    if (this.keys.has('KeyR') || this.keys.has('Enter')) restartBtn = true;
 
     // 2. WebXR Quest Touch Controllers
     if (xrSession && xrSession.inputSources) {

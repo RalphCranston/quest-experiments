@@ -21,6 +21,7 @@ export class NetworkManager {
     this.guestConnections = new Map(); // playerId (2..4) -> DataConnection
     this.hostConnection = null;
     this.activePlayers = [1];
+    this.maxPlayers = 4;
 
     this.onStatusChange = () => {};
     this.onPlayersChanged = () => {};
@@ -50,24 +51,26 @@ export class NetworkManager {
     return `${PEER_PREFIX}${code}`;
   }
 
-  async hostRoom(desiredCode = null) {
+  async hostRoom(desiredCode = null, maxPlayers = 4) {
     this.destroy();
     this.mode = 'host';
     this.isHost = true;
     this.isMultiplayer = true;
     this.playerId = 1;
     this.activePlayers = [1];
+    this.maxPlayers = Math.max(2, Math.min(4, maxPlayers || 4));
 
     const code = desiredCode || this.generateRoomCode();
     this.roomCode = code;
-    this.onStatusChange(`Creating Room ${code}…`);
+    this.onStatusChange(`Creating ${this.maxPlayers}P Room ${code}…`);
 
     return new Promise((resolve, reject) => {
       try {
         this.peer = new Peer(this.getPeerId(code), { debug: 0 });
 
         this.peer.on('open', () => {
-          this.onStatusChange(`Hosting Room ${code} — Share code for P2–P4!`);
+          const maxLabel = this.maxPlayers === 2 ? 'P2' : `P2–P${this.maxPlayers}`;
+          this.onStatusChange(`Hosting Room ${code} — Share code for ${maxLabel}!`);
           this.onPlayersChanged(this.activePlayers, this.playerId);
           resolve(code);
         });
@@ -78,7 +81,7 @@ export class NetworkManager {
 
         this.peer.on('error', (err) => {
           if (err?.type === 'unavailable-id' && !desiredCode) {
-            this.hostRoom().then(resolve).catch(reject);
+            this.hostRoom(null, this.maxPlayers).then(resolve).catch(reject);
             return;
           }
           this.onStatusChange(`Host error: ${err?.message || err?.type || 'failed'}`, true);
@@ -93,7 +96,7 @@ export class NetworkManager {
 
   _handleIncoming(conn) {
     let slot = null;
-    for (const candidate of [2, 3, 4]) {
+    for (let candidate = 2; candidate <= this.maxPlayers; candidate++) {
       if (!this.guestConnections.has(candidate)) {
         slot = candidate;
         break;
@@ -102,7 +105,7 @@ export class NetworkManager {
 
     if (!slot) {
       conn.on('open', () => {
-        conn.send({ type: 'error', message: 'Room is full (4/4 human players).' });
+        conn.send({ type: 'error', message: `Room is full (${this.maxPlayers}/${this.maxPlayers} players).` });
         setTimeout(() => { try { conn.close(); } catch {} }, 400);
       });
       return;
@@ -128,7 +131,7 @@ export class NetworkManager {
         joinedPlayerId: slot,
       });
 
-      this.onStatusChange(`P${slot} joined Room ${this.roomCode} (${this.activePlayers.length}/4 humans)`);
+      this.onStatusChange(`P${slot} joined Room ${this.roomCode} (${this.activePlayers.length}/${this.maxPlayers} humans)`);
       this.onPlayersChanged(this.activePlayers, this.playerId);
     });
 
@@ -150,7 +153,7 @@ export class NetworkManager {
           activePlayers: this.activePlayers,
           leftPlayerId: slot,
         });
-        this.onStatusChange(`P${slot} disconnected (${this.activePlayers.length}/4 humans)`);
+        this.onStatusChange(`P${slot} disconnected (${this.activePlayers.length}/${this.maxPlayers} humans)`);
         this.onPlayersChanged(this.activePlayers, this.playerId);
       }
     };

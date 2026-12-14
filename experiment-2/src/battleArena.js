@@ -113,8 +113,38 @@ export class BattleArena {
     this.itemBoxes = [];
     this.coins = [];
 
+    this._buildWallColliders();
     this._loadArenaModel();
     this._buildPickups();
+  }
+
+  _buildWallColliders() {
+    this.elevatedWalls = [];
+    // Corner Fort outer crenellated battlements (exact match to build_battle_arena.py)
+    for (const f of battleData.forts) {
+      const minX = f.cx - 0.12;
+      const maxX = f.cx + 0.12;
+      const minZ = f.cz - 0.09;
+      const maxZ = f.cz + 0.09;
+      const sx = f.cx > 0 ? 1 : -1;
+      const sz = f.cz > 0 ? 1 : -1;
+      const outerX0 = sx > 0 ? maxX - 0.020 : minX;
+      const outerX1 = sx > 0 ? maxX : minX + 0.020;
+      const outerZ0 = sz > 0 ? maxZ - 0.020 : minZ;
+      const outerZ1 = sz > 0 ? maxZ : minZ + 0.020;
+      const minY = battleData.fortY - 0.008;
+      const maxY = battleData.fortY + 0.045;
+      this.elevatedWalls.push({ minX: outerX0, maxX: outerX1, minZ, maxZ, minY, maxY });
+      this.elevatedWalls.push({ minX, maxX, minZ: outerZ0, maxZ: outerZ1, minY, maxY });
+    }
+    // Bridge side parapet railings (solid only when on the bridge elevation)
+    for (const d of this.decks) {
+      if (d.kind !== 'bridge') continue;
+      const minY = d.y - 0.012;
+      const maxY = d.y + 0.020;
+      this.elevatedWalls.push({ minX: d.minX, maxX: d.maxX, minZ: d.minZ, maxZ: d.minZ + 0.008, minY, maxY });
+      this.elevatedWalls.push({ minX: d.minX, maxX: d.maxX, minZ: d.maxZ - 0.008, maxZ: d.maxZ, minY, maxY });
+    }
   }
 
   _loadArenaModel() {
@@ -234,7 +264,8 @@ export class BattleArena {
   }
 
   /**
-   * Resolves perimeter walls, fort/plaza vertical side faces (when on lower floor), and cover barriers.
+   * Resolves perimeter walls, fort/plaza vertical side faces, ramp side walls,
+   * fort battlements, bridge railings, and cover barriers across 2 clean passes.
    */
   resolveWalls(x, z, y, radius = 0.0105) {
     let nx = x;
@@ -245,32 +276,8 @@ export class BattleArena {
 
     const maxX = this.floorHalfW - radius;
     const maxZ = this.floorHalfD - radius;
-    if (nx < -maxX) { nx = -maxX; hitWall = true; normalX = 1; }
-    else if (nx > maxX) { nx = maxX; hitWall = true; normalX = -1; }
-    if (nz < -maxZ) { nz = -maxZ; hitWall = true; normalZ = 1; }
-    else if (nz > maxZ) { nz = maxZ; hitWall = true; normalZ = -1; }
 
-    // Collect solid AABBs at current elevation y
-    const boxes = [];
-    for (const b of this.barriers) {
-      if (y < b.yTop - 0.004) boxes.push(b);
-    }
-    for (const d of this.decks) {
-      if (d.kind === 'bridge') continue; // Drive underneath bridges cleanly!
-      if (y < d.y - 0.011) {
-        // Check if (nx, nz) is inside a ramp mouth so karts can enter ramps smoothly!
-        let onRampMouth = false;
-        for (const r of this.ramps) {
-          if (nx >= r.minX - 0.005 && nx <= r.maxX + 0.005 && nz >= r.minZ - 0.005 && nz <= r.maxZ + 0.005) {
-            onRampMouth = true;
-            break;
-          }
-        }
-        if (!onRampMouth) boxes.push(d);
-      }
-    }
-
-    for (const box of boxes) {
+    const pushOutBox = (box) => {
       const ex0 = box.minX - radius;
       const ex1 = box.maxX + radius;
       const ez0 = box.minZ - radius;
@@ -286,6 +293,49 @@ export class BattleArena {
         else if (m === dr) { nx = ex1; normalX = 1; normalZ = 0; }
         else if (m === dt) { nz = ez0; normalX = 0; normalZ = -1; }
         else { nz = ez1; normalX = 0; normalZ = 1; }
+      }
+    };
+
+    for (let pass = 0; pass < 2; pass++) {
+      if (nx < -maxX) { nx = -maxX; hitWall = true; normalX = 1; }
+      else if (nx > maxX) { nx = maxX; hitWall = true; normalX = -1; }
+      if (nz < -maxZ) { nz = -maxZ; hitWall = true; normalZ = 1; }
+      else if (nz > maxZ) { nz = maxZ; hitWall = true; normalZ = -1; }
+
+      // Cover barriers
+      for (const b of this.barriers) {
+        if (y < b.yTop - 0.004) pushOutBox(b);
+      }
+
+      // Elevated deck solid side walls (karts on ramps climb above d.y - 0.012 before touching deck edge)
+      for (const d of this.decks) {
+        if (d.kind === 'bridge') continue; // Pass cleanly underneath bridges
+        if (y < d.y - 0.012) pushOutBox(d);
+      }
+
+      // Ramp wedge side walls (blocks driving sideways through tall sides of ramps)
+      for (const r of this.ramps) {
+        if (nx > r.minX - radius && nx < r.maxX + radius && nz > r.minZ - radius && nz < r.maxZ + radius) {
+          let t = 0;
+          if (r.axis === 'x') {
+            const cx = Math.max(r.minX, Math.min(r.maxX, nx));
+            t = (cx - r.minX) / (r.maxX - r.minX);
+            if (r.dir === -1) t = 1 - t;
+          } else {
+            const cz = Math.max(r.minZ, Math.min(r.maxZ, nz));
+            t = (cz - r.minZ) / (r.maxZ - r.minZ);
+            if (r.dir === -1) t = 1 - t;
+          }
+          const ry = r.yLow + (r.yHigh - r.yLow) * t;
+          if (y < ry - 0.014) {
+            pushOutBox(r);
+          }
+        }
+      }
+
+      // Corner fort battlements & bridge side railings
+      for (const w of this.elevatedWalls) {
+        if (y >= w.minY && y < w.maxY) pushOutBox(w);
       }
     }
 

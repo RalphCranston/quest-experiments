@@ -4,9 +4,9 @@ export const TABLE_W = trackData.tableW;
 export const TABLE_D = trackData.tableD;
 
 export const ROAD_HALF_WIDTH = trackData.roadHalfWidth;
-export const OFFROAD_HALF_WIDTH = ROAD_HALF_WIDTH + 0.010;
-export const WALL_HALF_WIDTH = ROAD_HALF_WIDTH + 0.013;
-export const BRIDGE_WALL_HALF_WIDTH = ROAD_HALF_WIDTH + 0.004;
+export const OFFROAD_HALF_WIDTH = ROAD_HALF_WIDTH + 0.006;
+export const WALL_HALF_WIDTH = ROAD_HALF_WIDTH + 0.007;
+export const BRIDGE_WALL_HALF_WIDTH = ROAD_HALF_WIDTH + 0.001;
 
 export const TOTAL_LAPS = 3;
 export const GRID_SIZE = 6;

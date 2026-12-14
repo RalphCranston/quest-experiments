@@ -74,6 +74,7 @@ export function createKartState(racerCfg, slotIndex, track, isHuman) {
     balloons: 3,
     hits: 0,
     eliminated: false,
+    active: true,
     _prevT: start.t,
   };
 }
@@ -133,7 +134,7 @@ export function resetKartState(kart, surfaceProvider, gameMode = 'race') {
 }
 
 export function hitKart(kart, particles, onEvent, attackerKart = null, gameMode = 'race') {
-  if (kart.eliminated || kart.starTimer > 0 || kart.invulnTimer > 0 || kart.spinTimer > 0) return false;
+  if (!kart.active || kart.eliminated || kart.starTimer > 0 || kart.invulnTimer > 0 || kart.spinTimer > 0) return false;
   kart.spinTimer = KART_PHYSICS.spinDuration;
   kart.invulnTimer = 1.6;
   kart.drifting = false;
@@ -175,6 +176,7 @@ export function hitKart(kart, particles, onEvent, attackerKart = null, gameMode 
 }
 
 export function stepKart(kart, ctrl, track, scenery, particles, dt, racePhase, countdownVal, onEvent) {
+  if (!kart.active) return;
   // Timers
   if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
   if (kart.boostCooldown > 0) kart.boostCooldown = Math.max(0, kart.boostCooldown - dt);
@@ -467,7 +469,7 @@ function collectPickups(kart, surfaceObj, particles, onEvent) {
 }
 
 export function stepKartBattle(kart, ctrl, arena, particles, dt, racePhase, onEvent) {
-  if (kart.eliminated) return;
+  if (!kart.active || kart.eliminated) return;
 
   // Timers & Hop
   if (kart.boostTimer > 0) kart.boostTimer = Math.max(0, kart.boostTimer - dt);
@@ -650,7 +652,7 @@ export function stepKartBattle(kart, ctrl, arena, particles, dt, racePhase, onEv
 
 export function updateDrafting(karts, dt, particles, onEvent) {
   for (const k of karts) {
-    if (k.spinTimer > 0 || k.boostTimer > 0 || k.speed < KART_PHYSICS.baseTopSpeed * 0.7) {
+    if (!k.active || k.spinTimer > 0 || k.boostTimer > 0 || k.speed < KART_PHYSICS.baseTopSpeed * 0.7) {
       k.draftTimer = 0;
       continue;
     }
@@ -658,7 +660,7 @@ export function updateDrafting(karts, dt, particles, onEvent) {
     const fwdZ = -Math.cos(k.heading);
     let draftingNow = false;
     for (const leader of karts) {
-      if (leader.id === k.id || Math.abs(leader.y - k.y) > 0.022) continue;
+      if (!leader.active || leader.id === k.id || Math.abs(leader.y - k.y) > 0.022) continue;
       const dx = leader.x - k.x;
       const dz = leader.z - k.z;
       const dist = Math.hypot(dx, dz);
@@ -692,16 +694,16 @@ export function updateDrafting(karts, dt, particles, onEvent) {
   }
 }
 
-export function resolveKartCollisions(karts, particles, onEvent, gameMode = 'race') {
+export function resolveKartCollisions(karts, particles, onEvent, gameMode = 'race', track = null, battleArena = null) {
   const minDist = KART_PHYSICS.kartRadius * 2;
   const minDistSq = minDist * minDist;
 
   for (let i = 0; i < karts.length; i++) {
     const a = karts[i];
-    if (a.eliminated) continue;
+    if (!a.active || a.eliminated) continue;
     for (let j = i + 1; j < karts.length; j++) {
       const b = karts[j];
-      if (b.eliminated || Math.abs(a.y - b.y) > 0.022) continue;
+      if (!b.active || b.eliminated || Math.abs(a.y - b.y) > 0.022) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const d2 = dx * dx + dz * dz;
@@ -714,6 +716,24 @@ export function resolveKartCollisions(karts, particles, onEvent, gameMode = 'rac
         a.z -= nz * push;
         b.x += nx * push;
         b.z += nz * push;
+
+        // Re-clamp both karts against walls so kart-vs-kart bumps never shove a kart through a wall
+        if (gameMode === 'battle' && battleArena) {
+          const ra = battleArena.resolveWalls(a.x, a.z, a.y, KART_PHYSICS.kartRadius);
+          a.x = ra.x; a.z = ra.z;
+          const rb = battleArena.resolveWalls(b.x, b.z, b.y, KART_PHYSICS.kartRadius);
+          b.x = rb.x; b.z = rb.z;
+        } else if (track) {
+          for (const k of [a, b]) {
+            const p = track.projectToTrack(k.x, k.z, k.trackT);
+            const wLim = p.sample.isBridge ? BRIDGE_WALL_HALF_WIDTH : WALL_HALF_WIDTH;
+            if (Math.abs(p.lateral) > wLim) {
+              const cl = Math.sign(p.lateral) * wLim;
+              k.x = p.sample.pos.x + p.sample.right.x * cl;
+              k.z = p.sample.pos.z + p.sample.right.z * cl;
+            }
+          }
+        }
 
         if (a.starTimer > 0 && b.starTimer <= 0) {
           hitKart(b, particles, onEvent, a, gameMode);

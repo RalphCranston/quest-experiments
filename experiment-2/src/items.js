@@ -81,7 +81,7 @@ export class ItemManager {
   }
 
   handleKartItemInput(kart, ctrl, karts, dt, gameMode = 'race', battleArena = null) {
-    if (kart.eliminated) return;
+    if (!kart.active || kart.eliminated) return;
 
     // 1. Roulette countdown
     if (kart.rouletteTimer > 0) {
@@ -124,7 +124,7 @@ export class ItemManager {
         kart.item = null;
         this.lightningFlash = 0.45;
         for (const other of karts) {
-          if (other.id === kart.id || other.starTimer > 0) continue;
+          if (!other.active || other.id === kart.id || other.starTimer > 0) continue;
           other.shrunkTimer = 4.5;
           other.item = null;
           other.trailingItem = null;
@@ -196,8 +196,8 @@ export class ItemManager {
 
     let targetId = null;
     if (kind === 'blue_shell') {
-      const leader = karts.find((k) => !k.eliminated && k.id !== kart.id && k.place === 1)
-        || karts.find((k) => !k.eliminated && k.id !== kart.id)
+      const leader = karts.find((k) => k.active && !k.eliminated && k.id !== kart.id && k.place === 1)
+        || karts.find((k) => k.active && !k.eliminated && k.id !== kart.id)
         || karts[0];
       targetId = leader ? leader.id : null;
     } else if (kind === 'red_shell') {
@@ -231,7 +231,7 @@ export class ItemManager {
     let best = null;
     let bestDist = Infinity;
     for (const k of karts) {
-      if (k.id === shooter.id || k.eliminated) continue;
+      if (!k.active || k.id === shooter.id || k.eliminated) continue;
       const d = Math.hypot(k.x - shooter.x, k.z - shooter.z);
       if (d < bestDist) {
         bestDist = d;
@@ -245,7 +245,7 @@ export class ItemManager {
     let best = null;
     let bestAhead = Infinity;
     for (const k of karts) {
-      if (k.id === shooter.id) continue;
+      if (!k.active || k.id === shooter.id) continue;
       let dt = (k.trackT - shooter.trackT + 1) % 1;
       if (dt < 0.02) dt += 1;
       if (dt < bestAhead) {
@@ -276,7 +276,7 @@ export class ItemManager {
       if (e.kind === 'banana') {
         // Check collision with karts
         for (const k of karts) {
-          if (k.eliminated) continue;
+          if (!k.active || k.eliminated) continue;
           if (e.grace > 0 && k.id === e.ownerId) continue;
           if (Math.abs(k.y - e.y) > 0.026) continue;
           const dx = k.x - e.x;
@@ -318,7 +318,7 @@ export class ItemManager {
             scale: 1.35,
           });
           for (const k of karts) {
-            if (!k.eliminated && Math.hypot(k.x - e.x, k.z - e.z) < 0.095 && Math.abs(k.y - (target ? target.y : e.y)) < 0.045) {
+            if (k.active && !k.eliminated && Math.hypot(k.x - e.x, k.z - e.z) < 0.095 && Math.abs(k.y - (target ? target.y : e.y)) < 0.045) {
               hitKart(k, this.particles, this.onEvent, attacker, gameMode);
             }
           }
@@ -329,7 +329,7 @@ export class ItemManager {
 
       // Guidance for Red & Blue shells
       if (e.kind === 'red_shell' || e.kind === 'blue_shell') {
-        const target = karts.find((k) => k.id === e.targetId && !k.eliminated);
+        const target = karts.find((k) => k.id === e.targetId && k.active && !k.eliminated);
         if (e.kind === 'blue_shell' && target) target.blueTargeted = true;
 
         let desiredX = e.vx;
@@ -437,7 +437,7 @@ export class ItemManager {
 
       // Shell vs Kart collision
       for (const k of karts) {
-        if (k.eliminated) continue;
+        if (!k.active || k.eliminated) continue;
         if (e.grace > 0 && k.id === e.ownerId) continue;
         if (Math.abs(k.y - e.y) > 0.028) continue;
         const d2 = (k.x - e.x) ** 2 + (k.z - e.z) ** 2;

@@ -36,8 +36,11 @@ const btnDesktop = document.getElementById('btn-desktop');
 const statusEl = document.getElementById('status');
 
 const btnSolo = document.getElementById('btn-solo');
+const btn2P = document.getElementById('btn-2p');
+const btn3P = document.getElementById('btn-3p');
 const btnHost = document.getElementById('btn-host');
 const btnJoin = document.getElementById('btn-join');
+const btnStartGame = document.getElementById('btn-start-game');
 const joinRow = document.getElementById('join-row');
 const roomInput = document.getElementById('room-input');
 const btnConnect = document.getElementById('btn-connect');
@@ -161,6 +164,8 @@ const network = new NetworkManager();
 let gameMode = 'race'; // 'race' | 'battle'
 let mapScale = 1.0;
 let steerMode = 'table'; // 'table' (walk-around glowing bar) | 'kart' (classic RC)
+let fillWithAi = true;
+let maxHumanPlayers = 1;
 let placementMode = false;
 let currentSession = null;
 let placementCountdown = 0;
@@ -268,6 +273,7 @@ function refreshHumanFlags() {
   for (let i = 0; i < karts.length; i++) {
     const isH = active.includes(karts[i].id);
     karts[i].isHuman = isH;
+    karts[i].active = fillWithAi ? true : isH;
     karts[i].displayName = isH ? karts[i].label : `AI ${RACERS[i].name}`;
     kartVisuals[i].badge.visible = isH;
   }
@@ -276,7 +282,7 @@ function refreshHumanFlags() {
 // ============================================================================
 // Race State Machine
 // ============================================================================
-let racePhase = 'countdown'; // 'countdown' | 'racing' | 'finished'
+let racePhase = 'lobby'; // 'lobby' | 'countdown' | 'racing' | 'finished'
 let countdownVal = 3.2;
 let lastCountdownInt = 4;
 let raceTime = 0;
@@ -292,19 +298,8 @@ function setMapScale(nextScale) {
   if (scaleValEl) scaleValEl.textContent = `${pct}%`;
 }
 
-function setGameMode(nextMode, restart = true) {
-  gameMode = nextMode === 'battle' ? 'battle' : 'race';
-  raceGroup.visible = gameMode === 'race';
-  battleGroup.visible = gameMode === 'battle';
-  btnModeRace.classList.toggle('active', gameMode === 'race');
-  btnModeBattle.classList.toggle('active', gameMode === 'battle');
-  if (restart && network.isHost) {
-    startRace(true);
-  }
-}
-
-function startRace(broadcastIfHost = true) {
-  racePhase = 'countdown';
+function resetEntitiesForPhase(phaseName) {
+  racePhase = phaseName;
   countdownVal = 3.2;
   lastCountdownInt = 4;
   raceTime = 0;
@@ -319,10 +314,34 @@ function startRace(broadcastIfHost = true) {
   for (const k of karts) {
     resetKartState(k, provider, gameMode);
   }
-  scenery.setCountdownLights('countdown', countdownVal);
+  refreshHumanFlags();
+  scenery.setCountdownLights(phaseName === 'countdown' ? 'countdown' : 'racing', countdownVal);
+}
+
+function prepareLobby(broadcastIfHost = false) {
+  resetEntitiesForPhase('lobby');
+  if (broadcastIfHost && network.isHost && network.isMultiplayer) {
+    network.broadcast({ type: 'race_event', action: 'lobby', mode: gameMode, fillWithAi, maxHumanPlayers });
+  }
+}
+
+function setGameMode(nextMode, restartIfActive = true) {
+  gameMode = nextMode === 'battle' ? 'battle' : 'race';
+  raceGroup.visible = gameMode === 'race';
+  battleGroup.visible = gameMode === 'battle';
+  btnModeRace.classList.toggle('active', gameMode === 'race');
+  btnModeBattle.classList.toggle('active', gameMode === 'battle');
+  if (network.isHost) {
+    if (racePhase === 'lobby' || !restartIfActive) prepareLobby(true);
+    else startRace(true);
+  }
+}
+
+function startRace(broadcastIfHost = true) {
+  resetEntitiesForPhase('countdown');
 
   if (broadcastIfHost && network.isHost && network.isMultiplayer) {
-    network.broadcast({ type: 'race_event', action: 'start', mode: gameMode });
+    network.broadcast({ type: 'race_event', action: 'start', mode: gameMode, fillWithAi, maxHumanPlayers });
   }
 }
 
@@ -369,8 +388,10 @@ function handleHudAction(actionId) {
 // PeerJS Multiplayer Callbacks
 // ============================================================================
 function updateLobbySlots(activePlayers, localId) {
+  const visibleSlots = !fillWithAi ? maxHumanPlayers : 4;
   slotEls.forEach((el, idx) => {
     const pid = idx + 1;
+    el.classList.toggle('hidden', pid > visibleSlots);
     const isConnected = activePlayers.includes(pid);
     el.classList.toggle('connected', isConnected);
     el.textContent = '';
@@ -414,8 +435,14 @@ network.onFx = (msg) => {
 };
 
 network.onRaceEvent = (msg) => {
-  if (msg.action === 'start') {
+  if (msg.fillWithAi !== undefined) fillWithAi = Boolean(msg.fillWithAi);
+  if (msg.maxHumanPlayers !== undefined) maxHumanPlayers = msg.maxHumanPlayers;
+  if (msg.action === 'lobby') {
     if (msg.mode) setGameMode(msg.mode, false);
+    prepareLobby(false);
+  } else if (msg.action === 'start') {
+    if (msg.mode) setGameMode(msg.mode, false);
+    showLobby(false);
     startRace(false);
   } else if (msg.type === 'rematch' && network.isHost) {
     startRace(true);
@@ -426,12 +453,14 @@ network.onRaceEvent = (msg) => {
 const guestKartTargets = karts.map((k) => ({ x: k.x, y: k.y, z: k.z, heading: k.heading }));
 network.onStateSnapshot = (snap) => {
   if (network.isHost) return;
+  if (snap.fillWithAi !== undefined) fillWithAi = Boolean(snap.fillWithAi);
+  if (snap.maxHumanPlayers !== undefined) maxHumanPlayers = snap.maxHumanPlayers;
   if (snap.mode && snap.mode !== gameMode) setGameMode(snap.mode, false);
   racePhase = snap.phase;
   countdownVal = snap.cd;
   raceTime = snap.rt;
   if (snap.bt !== undefined) battleTimer = snap.bt;
-  scenery.setCountdownLights(racePhase, countdownVal);
+  scenery.setCountdownLights(racePhase === 'countdown' ? 'countdown' : 'racing', countdownVal);
 
   if (Array.isArray(snap.karts)) {
     for (let i = 0; i < snap.karts.length && i < karts.length; i++) {
@@ -458,6 +487,7 @@ network.onStateSnapshot = (snap) => {
       k.finished = Boolean(row[11] & 128);
       k.blueTargeted = Boolean(row[11] & 256);
       k.eliminated = Boolean(row[11] & 512);
+      k.active = Boolean(row[11] & 1024);
       if (row[13] !== undefined) k.balloons = row[13];
       if (row[14] !== undefined) k.hits = row[14];
     }
@@ -496,37 +526,71 @@ btnMenuToggle.addEventListener('click', () => {
   showLobby(true);
 });
 
+function setPlayerModeUi(activeBtn) {
+  [btnSolo, btn2P, btn3P, btnHost, btnJoin].forEach((b) => b?.classList.remove('active'));
+  activeBtn?.classList.add('active');
+}
+
 btnDesktop.addEventListener('click', () => {
   sound.unlock();
   showLobby(false);
-  startRace(true);
+});
+
+btnStartGame.addEventListener('click', () => {
+  sound.unlock();
+  showLobby(false);
+  if (network.isHost) startRace(true);
 });
 
 btnSolo.addEventListener('click', () => {
   sound.unlock();
-  btnSolo.classList.add('active');
-  btnHost.classList.remove('active');
-  btnJoin.classList.remove('active');
+  setPlayerModeUi(btnSolo);
   joinRow.classList.add('hidden');
+  fillWithAi = true;
+  maxHumanPlayers = 1;
   network.initSolo();
+  prepareLobby(false);
+});
+
+btn2P.addEventListener('click', async () => {
+  sound.unlock();
+  setPlayerModeUi(btn2P);
+  joinRow.classList.add('hidden');
+  fillWithAi = false;
+  maxHumanPlayers = 2;
+  try {
+    await network.hostRoom(null, 2);
+  } catch {}
+  prepareLobby(false);
+});
+
+btn3P.addEventListener('click', async () => {
+  sound.unlock();
+  setPlayerModeUi(btn3P);
+  joinRow.classList.add('hidden');
+  fillWithAi = false;
+  maxHumanPlayers = 3;
+  try {
+    await network.hostRoom(null, 3);
+  } catch {}
+  prepareLobby(false);
 });
 
 btnHost.addEventListener('click', async () => {
   sound.unlock();
-  btnHost.classList.add('active');
-  btnSolo.classList.remove('active');
-  btnJoin.classList.remove('active');
+  setPlayerModeUi(btnHost);
   joinRow.classList.add('hidden');
+  fillWithAi = true;
+  maxHumanPlayers = 4;
   try {
-    await network.hostRoom();
+    await network.hostRoom(null, 4);
   } catch {}
+  prepareLobby(false);
 });
 
 btnJoin.addEventListener('click', () => {
   sound.unlock();
-  btnJoin.classList.add('active');
-  btnSolo.classList.remove('active');
-  btnHost.classList.remove('active');
+  setPlayerModeUi(btnJoin);
   joinRow.classList.remove('hidden');
   roomInput.focus();
 });
@@ -621,7 +685,7 @@ async function startXR(mode) {
 
     showLobby(false);
     placementCountdown = 8;
-    startRace(true);
+    prepareLobby(true);
   } catch (err) {
     statusEl.textContent = `XR error: ${err.message || err}`;
     statusEl.style.color = '#f87171';
@@ -696,7 +760,7 @@ let netSendAcc = 0;
 let snapshotAcc = 0;
 
 function updateRankings() {
-  const sorted = [...karts].sort((a, b) => {
+  const sorted = karts.filter((k) => k.active).sort((a, b) => {
     if (gameMode === 'battle') {
       if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
       if (b.balloons !== a.balloons) return b.balloons - a.balloons;
@@ -755,7 +819,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-startRace(false);
+prepareLobby(false);
 
 renderer.setAnimationLoop(() => {
   const rawDt = clock.getDelta();
@@ -834,6 +898,7 @@ renderer.setAnimationLoop(() => {
 
       for (let i = 0; i < karts.length; i++) {
         const k = karts[i];
+        if (!k.active) continue;
         let ctrl;
         if (k.id === network.playerId) {
           ctrl = localCtrl;
@@ -880,7 +945,7 @@ renderer.setAnimationLoop(() => {
       }
 
       if (racePhase === 'racing') {
-        resolveKartCollisions(karts, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id }), gameMode);
+        resolveKartCollisions(karts, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id }), gameMode, track, battleArena);
         if (gameMode === 'race') {
           updateDrafting(karts, FIXED_DT, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id, strength: data.strength }));
         }
@@ -890,13 +955,15 @@ renderer.setAnimationLoop(() => {
       const ranked = updateRankings();
       if (racePhase === 'racing') {
         if (gameMode === 'battle') {
-          const alive = karts.filter((k) => !k.eliminated);
+          const activeList = karts.filter((k) => k.active);
+          const alive = activeList.filter((k) => !k.eliminated);
           const humansAlive = alive.filter((k) => k.isHuman);
-          if (battleTimer <= 0 || alive.length <= 1 || humansAlive.length === 0) {
+          const enoughPopped = activeList.length >= 2 ? (alive.length <= 1 || humansAlive.length === 0) : false;
+          if (battleTimer <= 0 || enoughPopped) {
             racePhase = 'finished';
             sound.finish(ranked[0]?.id === network.playerId ? 1 : 2);
           }
-        } else if (karts.filter((k) => k.isHuman).every((k) => k.finished)) {
+        } else if (karts.filter((k) => k.active && k.isHuman).every((k) => k.finished)) {
           racePhase = 'finished';
         }
       }
@@ -913,6 +980,8 @@ renderer.setAnimationLoop(() => {
         network.broadcast({
           type: 'state',
           mode: gameMode,
+          fillWithAi,
+          maxHumanPlayers,
           phase: racePhase,
           cd: +countdownVal.toFixed(2),
           rt: +raceTime.toFixed(2),
@@ -937,7 +1006,8 @@ renderer.setAnimationLoop(() => {
               (k.spinTimer > 0 ? 64 : 0) |
               (k.finished ? 128 : 0) |
               (k.blueTargeted ? 256 : 0) |
-              (k.eliminated ? 512 : 0),
+              (k.eliminated ? 512 : 0) |
+              (k.active ? 1024 : 0),
             k.driftDir,
             k.balloons,
             k.hits,
@@ -1006,6 +1076,8 @@ renderer.setAnimationLoop(() => {
     placementMode,
     roomCode: network.roomCode,
     isMultiplayer: network.isMultiplayer,
+    fillWithAi,
+    maxHumanPlayers,
     totalLaps: TOTAL_LAPS,
   });
 
@@ -1025,6 +1097,8 @@ window.__TABLEKART__ = {
   get state() {
     return {
       gameMode,
+      fillWithAi,
+      maxHumanPlayers,
       mapScale: +mapScale.toFixed(2),
       battleTimer: +battleTimer.toFixed(1),
       racePhase,
@@ -1033,7 +1107,8 @@ window.__TABLEKART__ = {
       activeSide: tableOrientation.activeSide,
       sideLabel: tableOrientation.getActiveBasis().label,
       entityCount: items.entities.length,
-      karts: karts.map((k) => ({
+      activeKartCount: karts.filter((k) => k.active).length,
+      karts: karts.filter((k) => k.active).map((k) => ({
         id: k.id,
         x: +k.x.toFixed(3),
         y: +k.y.toFixed(3),
