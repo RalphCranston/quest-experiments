@@ -302,16 +302,20 @@ export class SceneryManager {
     }
   }
 
-  update(dt, elapsed) {
+  update(dt, elapsed, authoritative = true) {
     this.boostPadTex.offset.y -= dt * 2.4;
 
     for (let i = 0; i < this.itemBoxes.length; i++) {
       const box = this.itemBoxes[i];
       if (!box.active) {
-        box.respawnTimer -= dt;
-        if (box.respawnTimer <= 0) {
-          box.active = true;
-          box.mesh.visible = true;
+        if (authoritative) {
+          box.respawnTimer -= dt;
+          if (box.respawnTimer <= 0) {
+            box.active = true;
+            box.mesh.visible = true;
+          }
+        } else {
+          box.mesh.visible = false;
         }
         continue;
       }
@@ -323,10 +327,14 @@ export class SceneryManager {
     for (let i = 0; i < this.coins.length; i++) {
       const c = this.coins[i];
       if (!c.active) {
-        c.respawnTimer -= dt;
-        if (c.respawnTimer <= 0) {
-          c.active = true;
-          c.mesh.visible = true;
+        if (authoritative) {
+          c.respawnTimer -= dt;
+          if (c.respawnTimer <= 0) {
+            c.active = true;
+            c.mesh.visible = true;
+          }
+        } else {
+          c.mesh.visible = false;
         }
         continue;
       }

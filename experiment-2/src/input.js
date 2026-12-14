@@ -6,7 +6,6 @@ export class InputManager {
     this.prevDrift = false;
     this.prevFire = false;
     this.prevSteerToggle = false;
-    this.prevPlaceToggle = false;
     this.prevRestart = false;
 
     this._onKeyDown = (e) => {
@@ -33,16 +32,11 @@ export class InputManager {
   sample(xrSession, steerMode = 'table') {
     let sx = 0;
     let sy = 0;
-    let rx = 0;
-    let ry = 0;
     let gas = 0;
     let brake = 0;
     let drift = false;
     let fireHeld = false;
-    let scaleDelta = 0;
-    let yawDelta = 0;
     let steerToggleBtn = false;
-    let placeToggleBtn = false;
     let restartBtn = false;
 
     // 1. Desktop Keyboard
@@ -68,13 +62,7 @@ export class InputManager {
     if (this.keys.has('KeyF') || this.keys.has('KeyE') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) {
       fireHeld = true;
     }
-    if (this.keys.has('Equal') || this.keys.has('NumpadAdd')) scaleDelta += 1;
-    if (this.keys.has('Minus') || this.keys.has('NumpadSubtract')) scaleDelta -= 1;
-    if (this.keys.has('KeyQ')) scaleDelta -= 1;
-    if (this.keys.has('KeyZ')) yawDelta += 1;
-    if (this.keys.has('KeyX')) yawDelta -= 1;
     if (this.keys.has('KeyC')) steerToggleBtn = true;
-    if (this.keys.has('KeyT')) placeToggleBtn = true;
     if (this.keys.has('KeyR') || this.keys.has('Enter')) restartBtn = true;
 
     // 2. WebXR Quest Touch Controllers
@@ -99,8 +87,6 @@ export class InputManager {
           if ((gp.buttons[1]?.value || 0) > 0.4 || gp.buttons[1]?.pressed) brake = Math.max(brake, gp.buttons[1]?.value || 1);
           // X button = fire/trail item
           if (gp.buttons[4]?.pressed) fireHeld = true;
-          // Y button = toggle Table Placement mode
-          if (gp.buttons[5]?.pressed) placeToggleBtn = true;
         } else if (hand === 'right') {
           // Right trigger = gas
           const rt = gp.buttons[0]?.value || (gp.buttons[0]?.pressed ? 1 : 0);
@@ -111,13 +97,6 @@ export class InputManager {
           }
           // B button = toggle Steering Mode
           if (gp.buttons[5]?.pressed) steerToggleBtn = true;
-          // Separate Right Stick tracking for Move/Scale Table mode
-          const rStickX = this._deadzone(axX);
-          const rStickY = this._deadzone(-axY);
-          if (Math.hypot(rStickX, rStickY) > Math.hypot(rx, ry)) {
-            rx = rStickX;
-            ry = rStickY;
-          }
         }
       }
     }
@@ -132,12 +111,6 @@ export class InputManager {
         if (Math.hypot(px, py) > Math.hypot(sx, sy)) {
           sx = px;
           sy = py;
-        }
-        const prx = this._deadzone(pad.axes[2] || 0);
-        const pry = this._deadzone(-(pad.axes[3] || 0));
-        if (Math.hypot(prx, pry) > Math.hypot(rx, ry)) {
-          rx = prx;
-          ry = pry;
         }
         const rt = pad.buttons[7]?.value || 0;
         const lt = pad.buttons[6]?.value || 0;
@@ -160,20 +133,16 @@ export class InputManager {
     const fireJustPressed = fireHeld && !this.prevFire;
     const fireJustReleased = !fireHeld && this.prevFire;
     const steerModeToggled = steerToggleBtn && !this.prevSteerToggle;
-    const placeModeToggled = placeToggleBtn && !this.prevPlaceToggle;
     const restartPressed = restartBtn && !this.prevRestart;
 
     this.prevDrift = drift;
     this.prevFire = fireHeld;
     this.prevSteerToggle = steerToggleBtn;
-    this.prevPlaceToggle = placeToggleBtn;
     this.prevRestart = restartBtn;
 
     return {
       sx,
       sy,
-      rx,
-      ry,
       gas,
       brake,
       drift,
@@ -181,10 +150,7 @@ export class InputManager {
       fireHeld,
       fireJustPressed,
       fireJustReleased,
-      scaleDelta: Math.max(-1, Math.min(1, scaleDelta)),
-      yawDelta: Math.max(-1, Math.min(1, yawDelta)),
       steerModeToggled,
-      placeModeToggled,
       restartPressed,
     };
   }

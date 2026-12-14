@@ -183,7 +183,7 @@ export class NetworkManager {
         this.peer = new Peer(guestPeerId, { debug: 0 });
 
         this.peer.on('open', () => {
-          const conn = this.peer.connect(this.getPeerId(code), { reliable: false });
+          const conn = this.peer.connect(this.getPeerId(code), { reliable: true });
           this.hostConnection = conn;
 
           conn.on('open', () => {

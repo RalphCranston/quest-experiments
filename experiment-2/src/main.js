@@ -8,6 +8,7 @@ import { TrackModel } from './track.js';
 import { SceneryManager } from './scenery.js';
 import { BattleArena } from './battleArena.js';
 import { TableOrientation } from './tableOrientation.js';
+import { TableHandles } from './tableHandles.js';
 import { ParticleSystem } from './particles.js';
 import { createKartVisual, syncKartVisual } from './karts.js';
 import {
@@ -53,10 +54,6 @@ const btnSteerTable = document.getElementById('btn-steer-table');
 const btnSteerKart = document.getElementById('btn-steer-kart');
 const btnModeRace = document.getElementById('btn-mode-race');
 const btnModeBattle = document.getElementById('btn-mode-battle');
-const btnScaleDown = document.getElementById('btn-scale-down');
-const btnScaleUp = document.getElementById('btn-scale-up');
-const scaleSlider = document.getElementById('scale-slider');
-const scaleValEl = document.getElementById('scale-val');
 
 // ============================================================================
 // Renderer, Scene, Camera & Desktop OrbitControls
@@ -166,24 +163,15 @@ let mapScale = 1.0;
 let steerMode = 'table'; // 'table' (walk-around glowing bar) | 'kart' (classic RC)
 let fillWithAi = true;
 let maxHumanPlayers = 1;
-let placementMode = false;
 let currentSession = null;
 let placementCountdown = 0;
-
-// Subtle placement outline when moving table in AR
-const placementOutline = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.BoxGeometry(TABLE_W + 0.03, 0.14, TABLE_D + 0.03)),
-  new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.85 })
-);
-placementOutline.position.y = 0.05;
-placementOutline.visible = false;
-trackRoot.add(placementOutline);
 
 const tableOrientation = new TableOrientation(trackRoot, TABLE_W, TABLE_D, {
   onSideChange: () => {
     sound.sideAdapt();
   },
 });
+const tableHandles = new TableHandles(trackRoot, TABLE_W, TABLE_D);
 
 // ============================================================================
 // Game Events & FX Dispatcher
@@ -293,9 +281,6 @@ const guestInputs = new Map(); // playerId -> latest normalized input packet
 function setMapScale(nextScale) {
   mapScale = THREE.MathUtils.clamp(nextScale, 0.45, 2.0);
   trackRoot.scale.setScalar(mapScale);
-  const pct = Math.round(mapScale * 100);
-  if (scaleSlider) scaleSlider.value = String(pct);
-  if (scaleValEl) scaleValEl.textContent = `${pct}%`;
 }
 
 function resetEntitiesForPhase(phaseName) {
@@ -352,12 +337,6 @@ function setSteerMode(nextMode) {
   sound.uiClick();
 }
 
-function setPlacementMode(active) {
-  placementMode = active;
-  placementOutline.visible = placementMode;
-  sound.uiClick();
-}
-
 function handleHudAction(actionId) {
   sound.unlock();
   if (actionId === 'race_action') {
@@ -373,14 +352,6 @@ function handleHudAction(actionId) {
     }
   } else if (actionId === 'toggle_steer') {
     setSteerMode(steerMode === 'table' ? 'kart' : 'table');
-  } else if (actionId === 'toggle_place') {
-    setPlacementMode(!placementMode);
-  } else if (actionId === 'scale_down') {
-    sound.uiClick();
-    setMapScale(mapScale - 0.12);
-  } else if (actionId === 'scale_up') {
-    sound.uiClick();
-    setMapScale(mapScale + 0.12);
   }
 }
 
@@ -500,6 +471,9 @@ network.onStateSnapshot = (snap) => {
   if (Array.isArray(snap.boxes)) {
     for (let i = 0; i < snap.boxes.length && i < boxList.length; i++) {
       const act = Boolean(snap.boxes[i]);
+      if (boxList[i].active && !act) {
+        particles.burst(boxList[i].pos, 9, 0x38bdf8, { speed: 0.18, upward: 0.16, life: 0.34, scale: 0.72 });
+      }
       boxList[i].active = act;
       boxList[i].mesh.visible = act;
     }
@@ -507,6 +481,9 @@ network.onStateSnapshot = (snap) => {
   if (Array.isArray(snap.coins)) {
     for (let i = 0; i < snap.coins.length && i < coinList.length; i++) {
       const act = Boolean(snap.coins[i]);
+      if (coinList[i].active && !act) {
+        particles.burst(coinList[i].pos, 6, 0xfacc15, { speed: 0.14, upward: 0.14, life: 0.28, scale: 0.68 });
+      }
       coinList[i].active = act;
       coinList[i].mesh.visible = act;
     }
@@ -606,9 +583,6 @@ btnSteerTable.addEventListener('click', () => setSteerMode('table'));
 btnSteerKart.addEventListener('click', () => setSteerMode('kart'));
 btnModeRace.addEventListener('click', () => { sound.unlock(); setGameMode('race', true); });
 btnModeBattle.addEventListener('click', () => { sound.unlock(); setGameMode('battle', true); });
-btnScaleDown.addEventListener('click', () => { sound.unlock(); setMapScale(mapScale - 0.12); });
-btnScaleUp.addEventListener('click', () => { sound.unlock(); setMapScale(mapScale + 0.12); });
-scaleSlider.addEventListener('input', () => setMapScale(Number(scaleSlider.value) / 100));
 
 function placeTrackInFrontOfUser(xrCam) {
   const c = xrCam.cameras?.[0] || xrCam;
@@ -696,14 +670,18 @@ btnAR.addEventListener('click', () => startXR('immersive-ar'));
 btnVR.addEventListener('click', () => startXR('immersive-vr'));
 
 // ============================================================================
-// WebXR Controller Ray & Desktop Mouse Click for 3D HUD Buttons
+// WebXR Hands, Controller Ray & Two-Handed Side Map Handles (RoboWar AR Style)
 // ============================================================================
 const raycaster = new THREE.Raycaster();
 const tempMat = new THREE.Matrix4();
 const mouseNdc = new THREE.Vector2();
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 const ctrl0 = renderer.xr.getController(0);
 const ctrl1 = renderer.xr.getController(1);
+const controllers = [ctrl0, ctrl1];
+const ctrlConnected = [false, false];
+const ctrlSqueezing = [false, false];
 scene.add(ctrl0, ctrl1);
 
 function makeRayLaser() {
@@ -721,16 +699,255 @@ const laser1 = makeRayLaser();
 ctrl0.add(laser0);
 ctrl1.add(laser1);
 
-function onControllerSelect(ctrl) {
-  if (!renderer.xr.isPresenting) return;
-  tempMat.identity().extractRotation(ctrl.matrixWorld);
-  raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
-  raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMat);
-  const hitBtn = hud3d.hitTestRay(raycaster);
-  if (hitBtn) handleHudAction(hitBtn);
+const hands = [];
+const handGrabDots = [];
+const handFist = [false, false];
+const handPinch = [false, false];
+for (let i = 0; i < 2; i++) {
+  const hand = renderer.xr.getHand(i);
+  scene.add(hand);
+  hands.push(hand);
+
+  const dot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.009, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
+  );
+  dot.visible = false;
+  scene.add(dot);
+  handGrabDots.push(dot);
 }
-ctrl0.addEventListener('selectstart', () => onControllerSelect(ctrl0));
-ctrl1.addEventListener('selectstart', () => onControllerSelect(ctrl1));
+
+let twoHandGrab = null; // { mid0, prevMid, prevAng, accumAng, dist0, initPos, initRotY, initScale }
+let twoFistHoldTime = 0;
+let twoGripHoldTime = 0;
+
+function updateHandGrabState(hand, idx) {
+  const wrist = hand.joints?.['wrist'];
+  const palm = hand.joints?.['middle-finger-metacarpal'] || wrist;
+  const thumbTip = hand.joints?.['thumb-tip'];
+  const idxTip = hand.joints?.['index-finger-tip'];
+  const tips = [
+    idxTip,
+    hand.joints?.['middle-finger-tip'],
+    hand.joints?.['ring-finger-tip'],
+    hand.joints?.['pinky-finger-tip'],
+  ];
+
+  // Pinch detection
+  let pinchPos = null;
+  if (thumbTip && idxTip && thumbTip.visible && idxTip.visible) {
+    const pinchDist = thumbTip.position.distanceTo(idxTip.position);
+    if (!handPinch[idx] && pinchDist < 0.036) handPinch[idx] = true;
+    else if (handPinch[idx] && pinchDist > 0.048) handPinch[idx] = false;
+    pinchPos = thumbTip.position.clone().add(idxTip.position).multiplyScalar(0.5);
+  } else {
+    handPinch[idx] = false;
+  }
+
+  // Fist detection (RoboWarMR curl thresholds)
+  if (palm && palm.visible) {
+    let sumD = 0;
+    let maxD = 0;
+    let count = 0;
+    for (const t of tips) {
+      if (t && t.visible) {
+        const d = palm.position.distanceTo(t.position);
+        sumD += d;
+        if (d > maxD) maxD = d;
+        count++;
+      }
+    }
+    if (count >= 4) {
+      const avgD = sumD / count;
+      if (!handFist[idx] && maxD < 0.068 && avgD < 0.058) handFist[idx] = true;
+      else if (handFist[idx] && avgD > 0.088) handFist[idx] = false;
+    } else {
+      handFist[idx] = false;
+    }
+  } else {
+    handFist[idx] = false;
+  }
+
+  const pos = handPinch[idx] && pinchPos ? pinchPos : (palm && palm.visible ? palm.position.clone() : null);
+  return {
+    visible: Boolean(pos),
+    grabbing: Boolean(pos && (handFist[idx] || handPinch[idx])),
+    isFist: Boolean(pos && handFist[idx]),
+    pos,
+  };
+}
+
+function updateTwoHandMapGrab(dt, hoveredSides) {
+  const h0 = updateHandGrabState(hands[0], 0);
+  const h1 = updateHandGrabState(hands[1], 1);
+
+  // Also check live controller grip button state as fallback alongside squeezestart/end events
+  const gpSqueeze = [false, false];
+  if (currentSession && currentSession.inputSources) {
+    for (const src of currentSession.inputSources) {
+      const gp = src.gamepad;
+      if (!gp || !gp.buttons?.[1]) continue;
+      const pressed = (gp.buttons[1].value || 0) > 0.45 || gp.buttons[1].pressed;
+      if (src.handedness === 'left') gpSqueeze[0] = pressed;
+      else if (src.handedness === 'right') gpSqueeze[1] = pressed;
+    }
+  }
+
+  const ctrlPos0 = new THREE.Vector3();
+  const ctrlPos1 = new THREE.Vector3();
+  const hasCtrl0 = ctrlConnected[0] && controllers[0].visible && !h0.visible;
+  const hasCtrl1 = ctrlConnected[1] && controllers[1].visible && !h1.visible;
+  if (hasCtrl0) controllers[0].getWorldPosition(ctrlPos0);
+  if (hasCtrl1) controllers[1].getWorldPosition(ctrlPos1);
+
+  // Hover highlights near side handles
+  if (h0.pos) {
+    const near = tableHandles.findNearestHandle(h0.pos, 0.26);
+    if (near) hoveredSides.add(near.side);
+  } else if (hasCtrl0) {
+    const near = tableHandles.findNearestHandle(ctrlPos0, 0.30);
+    if (near) hoveredSides.add(near.side);
+  }
+  if (h1.pos) {
+    const near = tableHandles.findNearestHandle(h1.pos, 0.26);
+    if (near) hoveredSides.add(near.side);
+  } else if (hasCtrl1) {
+    const near = tableHandles.findNearestHandle(ctrlPos1, 0.30);
+    if (near) hoveredSides.add(near.side);
+  }
+
+  // Hand grab activation: instant when both hands are near side handles, or 0.22s hold for two fists anywhere
+  const bothHandsGrab = Boolean(h0.grabbing && h1.grabbing);
+  const handsNearHandles = Boolean(
+    bothHandsGrab &&
+    tableHandles.findNearestHandle(h0.pos, 0.26) &&
+    tableHandles.findNearestHandle(h1.pos, 0.26)
+  );
+  const bothFists = Boolean(h0.isFist && h1.isFist);
+  if (bothFists) twoFistHoldTime += dt;
+  else twoFistHoldTime = 0;
+
+  // Controller two-grip activation: instant when both controllers near handles, or 0.18s hold
+  const sq0 = ctrlSqueezing[0] || gpSqueeze[0];
+  const sq1 = ctrlSqueezing[1] || gpSqueeze[1];
+  const bothGrips = Boolean(sq0 && sq1 && hasCtrl0 && hasCtrl1);
+  const gripsNearHandles = Boolean(
+    bothGrips &&
+    tableHandles.findNearestHandle(ctrlPos0, 0.30) &&
+    tableHandles.findNearestHandle(ctrlPos1, 0.30)
+  );
+  if (bothGrips) twoGripHoldTime += dt;
+  else twoGripHoldTime = 0;
+
+  const confirmedHands = handsNearHandles || (bothFists && twoFistHoldTime >= 0.22);
+  const confirmedGrips = gripsNearHandles || (bothGrips && twoGripHoldTime >= 0.18);
+
+  if (confirmedHands || confirmedGrips) {
+    const p0 = confirmedHands ? h0.pos : ctrlPos0;
+    const p1 = confirmedHands ? h1.pos : ctrlPos1;
+    const mid = p0.clone().add(p1).multiplyScalar(0.5);
+    const rawAng = Math.atan2(p1.z - p0.z, p1.x - p0.x);
+    const dist = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+
+    if (!twoHandGrab && dist >= 0.14) {
+      twoHandGrab = {
+        mid0: mid.clone(),
+        prevMid: mid.clone(),
+        prevAng: rawAng,
+        accumAng: 0,
+        dist0: Math.max(0.14, dist),
+        initPos: trackRoot.position.clone(),
+        initRotY: trackRoot.rotation.y,
+        initScale: mapScale,
+      };
+      sound.uiClick();
+    } else if (twoHandGrab) {
+      // Reject extreme single-frame tracking glitch spikes (>25cm jump)
+      if (mid.distanceTo(twoHandGrab.prevMid) < 0.25) {
+        twoHandGrab.prevMid.copy(mid);
+        const rawStep = Math.atan2(
+          Math.sin(rawAng - twoHandGrab.prevAng),
+          Math.cos(rawAng - twoHandGrab.prevAng)
+        );
+        const step = THREE.MathUtils.clamp(rawStep, -0.25, 0.25);
+        twoHandGrab.accumAng += step;
+        twoHandGrab.prevAng = rawAng;
+
+        // Apply 3.5cm scale deadzone so casual moving/rotating doesn't jitter scale
+        const distDelta = dist - twoHandGrab.dist0;
+        let targetScale = twoHandGrab.initScale;
+        if (Math.abs(distDelta) > 0.035) {
+          const effDist = twoHandGrab.dist0 + (distDelta - Math.sign(distDelta) * 0.035);
+          targetScale = THREE.MathUtils.clamp(
+            twoHandGrab.initScale * (effDist / twoHandGrab.dist0),
+            0.45,
+            2.0
+          );
+        }
+
+        const scaleRatio = targetScale / (twoHandGrab.initScale || 1);
+        const offset = twoHandGrab.initPos.clone().sub(twoHandGrab.mid0).multiplyScalar(scaleRatio);
+        offset.applyAxisAngle(UP_AXIS, -twoHandGrab.accumAng);
+        const targetPos = mid.clone().add(offset);
+        targetPos.y = Math.max(0.25, targetPos.y);
+        const targetRotY = twoHandGrab.initRotY - twoHandGrab.accumAng;
+
+        const alpha = Math.min(1, dt * 14);
+        trackRoot.position.lerp(targetPos, alpha);
+        const rotDelta = Math.atan2(
+          Math.sin(targetRotY - trackRoot.rotation.y),
+          Math.cos(targetRotY - trackRoot.rotation.y)
+        );
+        trackRoot.rotation.y += rotDelta * alpha;
+        setMapScale(mapScale + (targetScale - mapScale) * alpha);
+      }
+    }
+  } else if (twoHandGrab) {
+    twoHandGrab = null;
+  }
+
+  // Subtle hand grab indicator dots
+  for (let i = 0; i < 2; i++) {
+    const hs = i === 0 ? h0 : h1;
+    const dot = handGrabDots[i];
+    if (hs.pos && (twoHandGrab || hs.grabbing || hoveredSides.size > 0)) {
+      dot.visible = true;
+      dot.position.copy(hs.pos);
+      dot.material.color.setHex(twoHandGrab ? 0xfbbf24 : 0x38bdf8);
+      dot.scale.setScalar(twoHandGrab ? 1.3 : 1.0);
+    } else {
+      dot.visible = false;
+    }
+  }
+}
+
+controllers.forEach((ctrl, idx) => {
+  ctrl.addEventListener('connected', () => { ctrlConnected[idx] = true; });
+  ctrl.addEventListener('disconnected', () => {
+    ctrlConnected[idx] = false;
+    ctrlSqueezing[idx] = false;
+  });
+  ctrl.addEventListener('squeezestart', () => { ctrlSqueezing[idx] = true; });
+  ctrl.addEventListener('squeezeend', () => { ctrlSqueezing[idx] = false; });
+  ctrl.addEventListener('selectstart', () => {
+    if (!renderer.xr.isPresenting || twoHandGrab) return;
+    tempMat.identity().extractRotation(ctrl.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMat);
+    const hitBtn = hud3d.hitTestRay(raycaster);
+    if (hitBtn) handleHudAction(hitBtn);
+  });
+});
+
+// Desktop drag-handle manipulation (Left-drag = move, Shift+drag = rotate & scale, Alt+drag = height)
+let desktopHandleDrag = null;
+let desktopHoverSide = null;
+const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _dragHit = new THREE.Vector3();
+
+function getHandlePlaneY() {
+  return trackRoot.position.y + 0.016 * mapScale;
+}
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
   sound.unlock();
@@ -739,7 +956,29 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(mouseNdc, camera);
   const hitBtn = hud3d.hitTestRay(raycaster);
-  if (hitBtn) handleHudAction(hitBtn);
+  if (hitBtn) {
+    handleHudAction(hitBtn);
+    return;
+  }
+
+  const hHit = tableHandles.hitTestRay(raycaster);
+  if (hHit) {
+    _dragPlane.constant = -getHandlePlaneY();
+    const planeHit = raycaster.ray.intersectPlane(_dragPlane, _dragHit);
+    desktopHandleDrag = {
+      side: hHit.side,
+      mode: e.altKey ? 'height' : (e.shiftKey ? 'rotateScale' : 'move'),
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startHitWorld: (planeHit ? planeHit : hHit.point).clone(),
+      startPos: trackRoot.position.clone(),
+      startRotY: trackRoot.rotation.y,
+      startScale: mapScale,
+    };
+    desktopHoverSide = hHit.side;
+    renderer.domElement.style.cursor = 'grabbing';
+    sound.uiClick();
+  }
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
@@ -747,8 +986,47 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(mouseNdc, camera);
-  hud3d.setHoverId(hud3d.hitTestRay(raycaster));
+
+  if (desktopHandleDrag) {
+    if (desktopHandleDrag.mode === 'move') {
+      _dragPlane.constant = -(desktopHandleDrag.startPos.y + 0.016 * desktopHandleDrag.startScale);
+      if (raycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+        trackRoot.position.x = desktopHandleDrag.startPos.x + (_dragHit.x - desktopHandleDrag.startHitWorld.x);
+        trackRoot.position.z = desktopHandleDrag.startPos.z + (_dragHit.z - desktopHandleDrag.startHitWorld.z);
+      }
+    } else if (desktopHandleDrag.mode === 'rotateScale') {
+      const dx = e.clientX - desktopHandleDrag.startClientX;
+      const dy = e.clientY - desktopHandleDrag.startClientY;
+      trackRoot.rotation.y = desktopHandleDrag.startRotY + dx * 0.008;
+      setMapScale(desktopHandleDrag.startScale * (1 - dy * 0.0035));
+    } else if (desktopHandleDrag.mode === 'height') {
+      const dy = e.clientY - desktopHandleDrag.startClientY;
+      trackRoot.position.y = Math.max(0.25, desktopHandleDrag.startPos.y - dy * 0.003);
+    }
+    desktopHoverSide = desktopHandleDrag.side;
+    renderer.domElement.style.cursor = 'grabbing';
+    return;
+  }
+
+  const hitBtn = hud3d.hitTestRay(raycaster);
+  hud3d.setHoverId(hitBtn);
+  if (hitBtn) {
+    desktopHoverSide = null;
+    renderer.domElement.style.cursor = 'pointer';
+    return;
+  }
+  const hHit = tableHandles.hitTestRay(raycaster);
+  desktopHoverSide = hHit ? hHit.side : null;
+  renderer.domElement.style.cursor = hHit ? 'grab' : '';
 });
+
+function endDesktopHandleDrag() {
+  if (!desktopHandleDrag) return;
+  desktopHandleDrag = null;
+  renderer.domElement.style.cursor = desktopHoverSide != null ? 'grab' : '';
+}
+window.addEventListener('pointerup', endDesktopHandleDrag);
+window.addEventListener('pointercancel', endDesktopHandleDrag);
 
 // ============================================================================
 // Fixed-Timestep Simulation & Main Render Loop
@@ -794,25 +1072,6 @@ function buildInputForLocal(rawIn) {
   };
 }
 
-function handleTablePlacement(rawIn, dt) {
-  // Move X/Y/Z, rotate Y, and cleanly scale BOTH up and down (0.45x .. 2.00x)
-  const moveSpd = 0.45 * dt;
-  const dir = tableOrientation.mapStickToTable(rawIn.sx, rawIn.sy);
-  trackRoot.position.x += dir.x * moveSpd;
-  trackRoot.position.z += dir.z * moveSpd;
-  if (rawIn.gas > 0.2) trackRoot.position.y += 0.25 * dt;
-  if (rawIn.brake > 0.2) trackRoot.position.y = Math.max(0.35, trackRoot.position.y - 0.25 * dt);
-
-  const yawInput = (rawIn.drift ? 1 : 0) + (rawIn.yawDelta || 0) - (rawIn.rx || 0);
-  if (Math.abs(yawInput) > 0.1) trackRoot.rotation.y += yawInput * 1.1 * dt;
-
-  // Bidirectional scaling via Right Stick Y (Quest/Gamepad) or +/-/Q/E keys
-  const scaleInput = (rawIn.ry || 0) + (rawIn.scaleDelta || 0) + (rawIn.fireHeld ? 0.65 : 0);
-  if (Math.abs(scaleInput) > 0.12) {
-    setMapScale(mapScale + scaleInput * 0.55 * dt);
-  }
-}
-
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -827,16 +1086,19 @@ renderer.setAnimationLoop(() => {
   const elapsed = clock.elapsedTime;
 
   const activeCam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  const xrHoveredSides = new Set();
 
   if (renderer.xr.isPresenting) {
     if (placementCountdown > 0) {
       placementCountdown--;
       if (placementCountdown === 0) placeTrackInFrontOfUser(activeCam);
     }
+    updateTwoHandMapGrab(dt, xrHoveredSides);
+
     // Show controller lasers when pointing toward HUD
     let xrHover = null;
     for (const [ctrl, laser] of [[ctrl0, laser0], [ctrl1, laser1]]) {
-      laser.visible = true;
+      laser.visible = !twoHandGrab;
       tempMat.identity().extractRotation(ctrl.matrixWorld);
       raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
       raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMat);
@@ -847,28 +1109,27 @@ renderer.setAnimationLoop(() => {
   } else {
     laser0.visible = false;
     laser1.visible = false;
+    handGrabDots[0].visible = false;
+    handGrabDots[1].visible = false;
+    twoHandGrab = null;
     controls.update();
   }
 
-  // Update Walk-Around Glowing Edge Bar & opposite HUD anchor
-  tableOrientation.update(activeCam, dt, elapsed);
+  if (desktopHoverSide != null) xrHoveredSides.add(desktopHoverSide);
+  const isGrabbingTable = Boolean(twoHandGrab || desktopHandleDrag);
+  tableHandles.setVisualState(xrHoveredSides, isGrabbingTable);
+
+  // Update Walk-Around Glowing Edge Bar & opposite HUD anchor (locked while rotating/moving table)
+  tableOrientation.update(activeCam, dt, elapsed, isGrabbingTable);
   hud3d.syncTransform(tableOrientation.getHudAnchor());
 
   // Sample unified input
   const rawIn = input.sample(currentSession, steerMode);
   if (rawIn.steerModeToggled) setSteerMode(steerMode === 'table' ? 'kart' : 'table');
-  if (rawIn.placeModeToggled) setPlacementMode(!placementMode);
   if (rawIn.restartPressed) handleHudAction('race_action');
 
-  if (placementMode) {
-    handleTablePlacement(rawIn, dt);
-  } else if (rawIn.scaleDelta !== 0) {
-    // Allow quick bidirectional scaling anytime with - / + keys
-    setMapScale(mapScale + rawIn.scaleDelta * 0.55 * dt);
-  }
-
-  const localCtrl = placementMode
-    ? { steerMode, sx: 0, sy: 0, gas: 0, brake: 0, drift: false }
+  const localCtrl = isGrabbingTable
+    ? { steerMode, sx: 0, sy: 0, gas: 0, brake: 0, drift: false, fireHeld: false }
     : buildInputForLocal(rawIn);
 
   if (network.isHost) {
@@ -1054,8 +1315,8 @@ renderer.setAnimationLoop(() => {
   }
 
   // Sync 3D visuals, scenery, particles, HUD, and audio
-  if (gameMode === 'battle') battleArena.update(dt, elapsed);
-  else scenery.update(dt, elapsed);
+  if (gameMode === 'battle') battleArena.update(dt, elapsed, network.isHost);
+  else scenery.update(dt, elapsed, network.isHost);
   particles.update(dt);
   for (let i = 0; i < karts.length; i++) {
     syncKartVisual(kartVisuals[i], karts[i], activeCam, elapsed, dt, gameMode);
@@ -1073,7 +1334,7 @@ renderer.setAnimationLoop(() => {
     rankedKarts,
     steerMode,
     sideLabel: tableOrientation.getActiveBasis().label,
-    placementMode,
+    isGrabbingTable,
     roomCode: network.roomCode,
     isMultiplayer: network.isMultiplayer,
     fillWithAi,
@@ -1106,6 +1367,14 @@ window.__TABLEKART__ = {
       steerMode,
       activeSide: tableOrientation.activeSide,
       sideLabel: tableOrientation.getActiveBasis().label,
+      handlesCount: tableHandles.handles.length,
+      tablePose: {
+        x: +trackRoot.position.x.toFixed(3),
+        y: +trackRoot.position.y.toFixed(3),
+        z: +trackRoot.position.z.toFixed(3),
+        rotY: +trackRoot.rotation.y.toFixed(3),
+        scale: +mapScale.toFixed(3),
+      },
       entityCount: items.entities.length,
       activeKartCount: karts.filter((k) => k.active).length,
       karts: karts.filter((k) => k.active).map((k) => ({

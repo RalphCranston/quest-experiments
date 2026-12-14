@@ -75,6 +75,7 @@ export function createKartState(racerCfg, slotIndex, track, isHuman) {
     hits: 0,
     eliminated: false,
     active: true,
+    _prevFireHeld: false,
     _prevT: start.t,
   };
 }
@@ -130,6 +131,7 @@ export function resetKartState(kart, surfaceProvider, gameMode = 'race') {
   kart.balloons = 3;
   kart.hits = 0;
   kart.eliminated = false;
+  kart._prevFireHeld = false;
   kart._prevT = start.t ?? 0;
 }
 

@@ -138,9 +138,9 @@ export class TableOrientation {
     };
   }
 
-  update(camera, dt, elapsed = 0) {
+  update(camera, dt, elapsed = 0, lockSide = false) {
     // Get viewer camera world position (works for both XR ArrayCamera and Desktop camera)
-    if (camera) {
+    if (camera && !lockSide) {
       camera.getWorldPosition(this._camWorld);
       this._camLocal.copy(this._camWorld);
       this.trackRoot.worldToLocal(this._camLocal);

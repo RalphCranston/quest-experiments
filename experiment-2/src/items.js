@@ -81,7 +81,14 @@ export class ItemManager {
   }
 
   handleKartItemInput(kart, ctrl, karts, dt, gameMode = 'race', battleArena = null) {
-    if (!kart.active || kart.eliminated) return;
+    if (!kart.active || kart.eliminated) {
+      kart._prevFireHeld = Boolean(ctrl.fireHeld);
+      return;
+    }
+
+    const fireHeld = Boolean(ctrl.fireHeld);
+    const firePressed = Boolean(ctrl.fireJustPressed || (fireHeld && !kart._prevFireHeld));
+    const fireReleased = Boolean(ctrl.fireJustReleased || (!fireHeld && kart._prevFireHeld));
 
     // 1. Roulette countdown
     if (kart.rouletteTimer > 0) {
@@ -95,11 +102,12 @@ export class ItemManager {
         kart.item = pickWeightedItem(kart.place, gameMode);
         this.onEvent?.('itemAward', { kart, item: kart.item });
       }
+      kart._prevFireHeld = fireHeld;
       return;
     }
 
     // 2. Instant items on Fire press
-    if (ctrl.fireJustPressed && kart.item && !kart.trailingItem) {
+    if (firePressed && kart.item && !kart.trailingItem) {
       const it = kart.item;
       if (it === 'mushroom') {
         kart.item = null;
@@ -110,6 +118,7 @@ export class ItemManager {
           upward: 0.2,
         });
         this.onEvent?.('boost', { kart, strength: 1.15 });
+        kart._prevFireHeld = fireHeld;
         return;
       }
       if (it === 'star') {
@@ -118,6 +127,7 @@ export class ItemManager {
         kart.shrunkTimer = 0;
         kart.speed = Math.max(kart.speed, KART_PHYSICS.starTopSpeed);
         this.onEvent?.('star', { kart });
+        kart._prevFireHeld = fireHeld;
         return;
       }
       if (it === 'lightning') {
@@ -131,6 +141,13 @@ export class ItemManager {
           hitKart(other, this.particles, this.onEvent, kart, gameMode);
         }
         this.onEvent?.('lightning', { kart });
+        kart._prevFireHeld = fireHeld;
+        return;
+      }
+      if (it === 'blue_shell') {
+        kart.item = null;
+        this._spawnProjectileOrHazard(kart, 'blue_shell', karts, gameMode, battleArena);
+        kart._prevFireHeld = fireHeld;
         return;
       }
 
@@ -138,15 +155,23 @@ export class ItemManager {
       if (it === 'green_shell' || it === 'red_shell' || it === 'banana') {
         kart.trailingItem = it;
         kart.item = null;
+      } else {
+        // Defensive fallback so no item type can ever become stuck
+        kart.item = null;
+        this._spawnProjectileOrHazard(kart, it, karts, gameMode, battleArena);
+        kart._prevFireHeld = fireHeld;
+        return;
       }
     }
 
     // 3. Release trailing item -> Fire projectile or Drop banana
-    if (kart.trailingItem && (ctrl.fireJustReleased || !ctrl.fireHeld)) {
+    if (kart.trailingItem && (fireReleased || !fireHeld)) {
       const kind = kart.trailingItem;
       kart.trailingItem = null;
       this._spawnProjectileOrHazard(kart, kind, karts, gameMode, battleArena);
     }
+
+    kart._prevFireHeld = fireHeld;
   }
 
   _spawnProjectileOrHazard(kart, kind, karts, gameMode = 'race', battleArena = null) {
@@ -190,15 +215,17 @@ export class ItemManager {
       ? { sample: { y: battleArena.getSurfaceHeight(sx, sz, kart.y) }, t: 0 }
       : this.track.projectToTrack(sx, sz, kart.trackT);
     const speed = kind === 'blue_shell' ? 0.68 : (kind === 'red_shell' ? 0.58 : 0.62);
+    const spawnY = kind === 'blue_shell' ? proj.sample.y + 0.018 : proj.sample.y;
     const mesh = createEntityMesh(kind);
-    mesh.position.set(sx, proj.sample.y, sz);
+    mesh.position.set(sx, spawnY, sz);
     this.group.add(mesh);
 
     let targetId = null;
     if (kind === 'blue_shell') {
-      const leader = karts.find((k) => k.active && !k.eliminated && k.id !== kart.id && k.place === 1)
-        || karts.find((k) => k.active && !k.eliminated && k.id !== kart.id)
-        || karts[0];
+      const rivals = karts
+        .filter((k) => k.active && !k.eliminated && k.id !== kart.id)
+        .sort((a, b) => a.place - b.place);
+      const leader = rivals[0] || null;
       targetId = leader ? leader.id : null;
     } else if (kind === 'red_shell') {
       targetId = gameMode === 'battle'
@@ -211,7 +238,7 @@ export class ItemManager {
       kind,
       ownerId: kart.id,
       x: sx,
-      y: proj.sample.y,
+      y: spawnY,
       z: sz,
       vx: fwdX * speed,
       vz: fwdZ * speed,
@@ -364,25 +391,33 @@ export class ItemManager {
       e.x += e.vx * dt;
       e.z += e.vz * dt;
       if (gameMode === 'battle' && battleArena) {
-        e.y = battleArena.getSurfaceHeight(e.x, e.z, e.y);
-        const res = battleArena.resolveWalls(e.x, e.z, e.y, 0.008);
-        e.x = res.x;
-        e.z = res.z;
-        if (res.hitWall) {
-          if (e.kind === 'green_shell') {
-            e.bounces += 1;
-            if (e.bounces > 6) {
-              this.particles.burst(new THREE.Vector3(e.x, e.y + 0.015, e.z), 10, 0x22c55e);
-              toRemove.add(e.id);
-              continue;
+        if (e.kind === 'blue_shell') {
+          const target = karts.find((k) => k.id === e.targetId && k.active && !k.eliminated);
+          const baseY = target ? target.y : battleArena.getSurfaceHeight(e.x, e.z, e.y);
+          e.y += (baseY + 0.025 - e.y) * Math.min(1, dt * 8);
+          e.x = Math.max(-battleArena.floorHalfW + 0.015, Math.min(battleArena.floorHalfW - 0.015, e.x));
+          e.z = Math.max(-battleArena.floorHalfD + 0.015, Math.min(battleArena.floorHalfD - 0.015, e.z));
+        } else {
+          e.y = battleArena.getSurfaceHeight(e.x, e.z, e.y);
+          const res = battleArena.resolveWalls(e.x, e.z, e.y, 0.008);
+          e.x = res.x;
+          e.z = res.z;
+          if (res.hitWall) {
+            if (e.kind === 'green_shell') {
+              e.bounces += 1;
+              if (e.bounces > 6) {
+                this.particles.burst(new THREE.Vector3(e.x, e.y + 0.015, e.z), 10, 0x22c55e);
+                toRemove.add(e.id);
+                continue;
+              }
             }
+            const dot = e.vx * res.normalX + e.vz * res.normalZ;
+            if (dot < 0) {
+              e.vx -= 2 * dot * res.normalX;
+              e.vz -= 2 * dot * res.normalZ;
+            }
+            this.onEvent?.('shellBounce', { x: e.x, z: e.z });
           }
-          const dot = e.vx * res.normalX + e.vz * res.normalZ;
-          if (dot < 0) {
-            e.vx -= 2 * dot * res.normalX;
-            e.vz -= 2 * dot * res.normalZ;
-          }
-          this.onEvent?.('shellBounce', { x: e.x, z: e.z });
         }
       } else {
         const proj = this.track.projectToTrack(e.x, e.z, e.trackT);
@@ -439,7 +474,8 @@ export class ItemManager {
       for (const k of karts) {
         if (!k.active || k.eliminated) continue;
         if (e.grace > 0 && k.id === e.ownerId) continue;
-        if (Math.abs(k.y - e.y) > 0.028) continue;
+        const maxDy = e.kind === 'blue_shell' ? 0.055 : 0.028;
+        if (Math.abs(k.y - e.y) > maxDy) continue;
         const d2 = (k.x - e.x) ** 2 + (k.z - e.z) ** 2;
         if (d2 < 0.00044) {
           const attacker = karts.find((r) => r.id === e.ownerId) || null;

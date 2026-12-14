@@ -69,8 +69,9 @@ function createHeldItemDisplay(scale = 0.72) {
     if (o.isMesh) {
       o.material = o.material.clone();
       o.material.color?.setHex(0xffffff);
-      // Tint vertex colors for red shell via emissive/color multiplier
+      // Tint vertex colors for red shell without mutating shared green shell geometry
       if (o.geometry?.attributes?.color) {
+        o.geometry = o.geometry.clone();
         const col = o.geometry.attributes.color;
         for (let i = 0; i < col.count; i++) {
           if (col.getY(i) > 0.5 && col.getX(i) < 0.35) {

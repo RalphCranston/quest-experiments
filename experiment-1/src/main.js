@@ -1,20 +1,14 @@
 import * as THREE from 'three';
+import { loadAllAssets } from './assets.js';
 import { sound } from './audio.js';
 import { ParticleManager } from './particles.js';
 import {
   BalloonDeer,
   BalloonSquirrel,
-  BalloonHare,
-  BalloonMonkey,
-  BalloonSnake,
-  BalloonHawk,
-  BalloonMarmot,
   BalloonRabbit,
-  BalloonDog,
-  BalloonDuck,
   FIELD_BOUNDS,
 } from './balloonDeer.js';
-import { BalloonBear, BalloonGorilla, BalloonYeti } from './balloonBear.js';
+import { BalloonBear } from './balloonBear.js';
 import { BalloonForest } from './balloonForest.js';
 import { GalleryCounter } from './galleryCounter.js';
 import { Scoreboard } from './scoreboard.js';
@@ -44,60 +38,41 @@ const slotP3 = document.getElementById('slot-p3');
 
 // --- Three.js Scene, Camera, Renderer ---
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x526158, 0.042);
+scene.background = new THREE.Color(0x0d1117);
 
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
-camera.position.set(0, 1.6, 0.0);
+const camera = new THREE.PerspectiveCamera(
+  72,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  100
+);
+camera.position.set(0, 1.6, 0);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = false;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.xr.enabled = true;
-if (renderer.xr.setFoveation) renderer.xr.setFoveation(1.0);
 document.body.appendChild(renderer.domElement);
 
-// --- WebXR Controllers Setup ---
-const controller0 = renderer.xr.getController(0);
-const controller1 = renderer.xr.getController(1);
-
-// --- Side-by-side Player Rig (P1 x=0.0, P2 x=-1.35, P3 x=+1.35) ---
+// Player Rig
 const playerRig = new THREE.Group();
-scene.add(playerRig);
+playerRig.position.set(0, 0, 0);
 playerRig.add(camera);
-playerRig.add(controller0);
-playerRig.add(controller1);
+scene.add(playerRig);
 
-// --- Lighting ---
-const hemiLight = new THREE.HemisphereLight(0xffedd5, 0x1e293b, 1.15);
+// Lighting (clean, high-performance ambient + key light)
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x2e3830, 0.95);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
-sunLight.position.set(4, 9, 3);
-scene.add(sunLight);
+const dirLight = new THREE.DirectionalLight(0xfffaed, 1.1);
+dirLight.position.set(5, 12, 6);
+scene.add(dirLight);
 
-const counterLantern = new THREE.PointLight(0xf59e0b, 1.6, 7.5);
-counterLantern.position.set(0, 2.3, -1.4);
-scene.add(counterLantern);
+const fillLight = new THREE.DirectionalLight(0x7dd3fc, 0.45);
+fillLight.position.set(-6, 6, -4);
+scene.add(fillLight);
 
-// --- Build Game World Systems ---
-const particles = new ParticleManager(scene);
-const forest = new BalloonForest(scene);
-const counter = new GalleryCounter(scene);
-const scoreboard = new Scoreboard(scene);
-const pistol = new CorkPistol(scene, camera);
-
-pistol.attachToDesktop();
-
-// Start looping woodland ambience on first user interaction
-function initAmbience() {
-  sound.setBiomeAmbience(currentBiome);
-}
-window.addEventListener('click', initAmbience, { once: true });
-window.addEventListener('keydown', initAmbience, { once: true });
-window.addEventListener('pointerdown', initAmbience, { once: true });
-
-// --- Multiplayer Network Manager ---
+// --- Networking ---
 const network = new NetworkManager();
 
 let playerScores = { 1: 0, 2: 0, 3: 0 };
@@ -105,14 +80,14 @@ let playerPops = { 1: 0, 2: 0, 3: 0 };
 let nextEntityId = 1;
 const guestEntities = new Map();
 
-// --- Stylized Remote Player Avatars (VR Visor, Floating Badge, Colored Pistol, Realtime Laser) ---
+// --- Remote Player Avatars ---
 function createRemoteAvatar(playerId) {
   const cfg = PLAYER_CONFIGS[playerId];
   const group = new THREE.Group();
   scene.add(group);
   group.visible = false;
 
-  // 1. Head & Sleek VR Visor Group
+  // Head & Sleek VR Visor Group
   const headGroup = new THREE.Group();
   headGroup.position.set(cfg.laneX, 1.6, 0.0);
   group.add(headGroup);
@@ -126,138 +101,104 @@ function createRemoteAvatar(playerId) {
   visor.position.set(0, 0, -0.02);
   headGroup.add(visor);
 
-  // Glowing player-color visor accent stripe
   const trimMat = new THREE.MeshBasicMaterial({ color: cfg.colorHex });
   const visorTrim = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.016, 0.01), trimMat);
   visorTrim.position.set(0, 0.01, -0.082);
   headGroup.add(visorTrim);
 
-  // Sturdy headband strap
   const strapMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
   const strap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.038, 0.18), strapMat);
   strap.position.set(0, 0, 0.02);
   headGroup.add(strap);
 
-  // Floating Name Badge Canvas directly above visor
-  const badgeCanvas = document.createElement('canvas');
-  badgeCanvas.width = 256;
-  badgeCanvas.height = 64;
-  const bCtx = badgeCanvas.getContext('2d');
-  bCtx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  if (bCtx.roundRect) bCtx.roundRect(4, 4, 248, 56, 12);
-  else bCtx.rect(4, 4, 248, 56);
-  bCtx.fill();
-  bCtx.strokeStyle = cfg.colorCss;
-  bCtx.lineWidth = 4;
-  bCtx.stroke();
+  // Floating Name Badge Canvas
+  let badgeTex = null;
+  if (typeof document !== 'undefined') {
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 256;
+    badgeCanvas.height = 64;
+    const bCtx = badgeCanvas.getContext('2d');
+    bCtx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    if (bCtx.roundRect) bCtx.roundRect(4, 4, 248, 56, 12);
+    else bCtx.rect(4, 4, 248, 56);
+    bCtx.fill();
+    bCtx.strokeStyle = cfg.colorCss;
+    bCtx.lineWidth = 4;
+    bCtx.stroke();
+    bCtx.font = '900 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillStyle = cfg.colorCss;
+    bCtx.fillText(`${cfg.label} - ${cfg.role.toUpperCase()}`, 128, 32);
 
-  bCtx.font = '900 28px "Impact", -apple-system, sans-serif';
-  bCtx.fillStyle = cfg.colorCss;
-  bCtx.textAlign = 'center';
-  bCtx.textBaseline = 'middle';
-  bCtx.fillText(`${cfg.label} [${cfg.role}]`, 128, 32);
+    badgeTex = new THREE.CanvasTexture(badgeCanvas);
+    const badgeMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.36, 0.09),
+      new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, side: THREE.DoubleSide })
+    );
+    badgeMesh.position.set(0, 0.16, 0);
+    headGroup.add(badgeMesh);
+  }
 
-  const badgeTex = new THREE.CanvasTexture(badgeCanvas);
-  const badgeMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.42, 0.105),
-    new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, side: THREE.DoubleSide })
-  );
-  badgeMesh.position.set(0, 0.18, 0);
-  headGroup.add(badgeMesh);
-
-  // 2. Remote Cork Pistol & Realtime Laser Sight
+  // Remote Pistol Group & Laser
   const pistolGroup = new THREE.Group();
-  pistolGroup.position.set(cfg.laneX + 0.18, 1.35, -0.35);
+  pistolGroup.position.set(cfg.laneX + 0.18, 1.45, -0.38);
   group.add(pistolGroup);
 
-  const pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.09, 0.045), new THREE.MeshStandardMaterial({ color: 0x4a2816 }));
-  pGrip.rotation.x = -0.35;
-  pGrip.position.set(0, -0.04, 0.02);
-  pistolGroup.add(pGrip);
-
-  const pFrame = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.042, 0.12), new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.8, roughness: 0.25 }));
-  pFrame.position.set(0, 0.01, -0.02);
-  pistolGroup.add(pFrame);
-
-  const pBarrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.016, 0.016, 0.18, 8),
-    new THREE.MeshStandardMaterial({ color: cfg.colorHex, metalness: 0.85, roughness: 0.2 })
+  const pistolMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.04, 0.07, 0.22),
+    new THREE.MeshStandardMaterial({ color: cfg.colorHex, metalness: 0.8, roughness: 0.25 })
   );
-  pBarrel.rotateX(-Math.PI / 2);
-  pBarrel.position.set(0, 0.022, -0.11);
-  pistolGroup.add(pBarrel);
+  pistolGroup.add(pistolMesh);
 
-  // Realtime Colored Laser Beam
-  const beamGeom = new THREE.CylinderGeometry(0.0012, 0.0012, 1.0, 6);
-  beamGeom.rotateX(-Math.PI / 2);
-  beamGeom.translate(0, 0, -0.5);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: cfg.colorHex,
-    transparent: true,
-    opacity: 0.45,
-    depthWrite: false,
-  });
-  const laserBeam = new THREE.Mesh(beamGeom, beamMat);
-  laserBeam.position.set(0, 0.022, -0.21);
-  laserBeam.scale.set(1, 1, 12.0);
+  // Laser Sight
+  const laserBeamGeom = new THREE.CylinderGeometry(0.001, 0.001, 1.0, 6);
+  laserBeamGeom.rotateX(-Math.PI / 2);
+  laserBeamGeom.translate(0, 0, -0.5);
+  const laserBeam = new THREE.Mesh(
+    laserBeamGeom,
+    new THREE.MeshBasicMaterial({ color: cfg.colorHex, transparent: true, opacity: 0.45 })
+  );
+  laserBeam.position.set(0, 0.022, -0.11);
   pistolGroup.add(laserBeam);
 
-  // Realtime Colored Laser Dot
-  const dotMat = new THREE.MeshBasicMaterial({ color: cfg.colorHex, transparent: true, opacity: 0.9 });
-  const laserDot = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), dotMat);
+  const laserDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.016, 8, 8),
+    new THREE.MeshBasicMaterial({ color: cfg.colorHex })
+  );
   scene.add(laserDot);
   laserDot.visible = false;
 
   const targetHeadPos = new THREE.Vector3(cfg.laneX, 1.6, 0);
   const targetHeadRot = new THREE.Quaternion();
-  const targetPistolPos = new THREE.Vector3(cfg.laneX + 0.18, 1.35, -0.35);
+  const targetPistolPos = new THREE.Vector3(cfg.laneX + 0.18, 1.45, -0.38);
   const targetPistolRot = new THREE.Quaternion();
 
   return {
-    playerId,
-    cfg,
     group,
     headGroup,
     pistolGroup,
-    laserBeam,
     laserDot,
-    targetHeadPos,
-    targetHeadRot,
-    targetPistolPos,
-    targetPistolRot,
-    setPose(head, pistolData) {
-      if (head && head.p && head.q) {
-        targetHeadPos.set(head.p[0], head.p[1], head.p[2]);
-        targetHeadRot.set(head.q[0], head.q[1], head.q[2], head.q[3]);
-      }
-      if (pistolData && pistolData.p) {
-        targetPistolPos.set(pistolData.p[0], pistolData.p[1], pistolData.p[2]);
-        if (pistolData.q) {
-          targetPistolRot.set(pistolData.q[0], pistolData.q[1], pistolData.q[2], pistolData.q[3]);
-        } else if (pistolData.aim) {
-          const aimDir = new THREE.Vector3(pistolData.aim[0], pistolData.aim[1], pistolData.aim[2]);
-          targetPistolRot.setFromUnitVectors(new THREE.Vector3(0, 0, -1), aimDir);
-        }
-      }
+    updatePose(pose) {
+      if (pose.cameraPos) targetHeadPos.fromArray(pose.cameraPos);
+      if (pose.cameraRot) targetHeadRot.fromArray(pose.cameraRot);
+      if (pose.pistolPos) targetPistolPos.fromArray(pose.pistolPos);
+      if (pose.pistolRot) targetPistolRot.fromArray(pose.pistolRot);
     },
-    update(dt) {
-      if (!group.visible) {
-        laserDot.visible = false;
-        return;
-      }
+    tick() {
       headGroup.position.lerp(targetHeadPos, 0.45);
       headGroup.quaternion.slerp(targetHeadRot, 0.45);
-
       pistolGroup.position.lerp(targetPistolPos, 0.45);
       pistolGroup.quaternion.slerp(targetPistolRot, 0.45);
 
-      // Project laser dot along pistol forward direction
-      const muzzleWorld = new THREE.Vector3(0, 0.022, -0.21).applyMatrix4(pistolGroup.matrixWorld);
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(pistolGroup.getWorldQuaternion(new THREE.Quaternion())).normalize();
+      const muzzleWorld = new THREE.Vector3(0, 0.024, -0.125).applyMatrix4(pistolGroup.matrixWorld);
+      const fwd = new THREE.Vector3(0, 0, -1)
+        .applyQuaternion(pistolGroup.getWorldQuaternion(new THREE.Quaternion()))
+        .normalize();
 
-      laserDot.position.copy(muzzleWorld).addScaledVector(fwd, 11.0);
+      laserDot.position.copy(muzzleWorld).addScaledVector(fwd, 12.0);
       laserDot.visible = true;
-      laserBeam.scale.z = 11.0;
+      laserBeam.scale.z = 12.0;
     },
     setVisible(vis) {
       group.visible = vis;
@@ -275,9 +216,10 @@ const remoteAvatars = new Map([
 function updatePlayerRigLane(playerId) {
   const cfg = PLAYER_CONFIGS[playerId] || PLAYER_CONFIGS[1];
   playerRig.position.set(cfg.laneX, 0, 0);
-  pistol.setPlayerColor(cfg.colorHex);
+  if (pistol) {
+    pistol.setPlayerColor(cfg.colorHex);
+  }
 
-  // Update remote avatars visibility: visible only if active and not local player
   remoteAvatars.forEach((avatar, pid) => {
     const isConnected = network.activePlayers.includes(pid);
     const isRemote = pid !== network.playerId;
@@ -286,102 +228,50 @@ function updatePlayerRigLane(playerId) {
 }
 
 // --- Game State & Match Structure ---
-// States: 'IDLE' | 'ROUND_1' | 'BOSS_1' | 'BONUS_1' | 'INTERMISSION_1' | 'ROUND_2' | 'BOSS_2' | 'BONUS_2' | 'INTERMISSION_2' | 'ROUND_3' | 'BOSS_3' | 'BONUS_3' | 'MATCH_COMPLETE' | 'GAME_OVER'
+// States: 'IDLE' | 'ROUND_1' | 'BOSS_1' | 'BONUS_1' | 'MATCH_COMPLETE' | 'GAME_OVER'
 let gameState = 'IDLE';
-let currentRound = 1;
-let currentBiome = 'temperate';
-let roundTimer = 40.0;
+let roundTimer = 60.0;
 let lastTickSecond = -1;
 
 const animals = [];
 let activeBoss = null;
-let activeBear = null;
 
-// Population targets for regular hunting rounds
-const TARGET_DEER_COUNT = 5;
-let deerSpawnTimer = 0;
+let forest = null;
+let galleryCounter = null;
+let scoreboard = null;
+let pistol = null;
+let particles = null;
 
-// Population targets for 20s Bonus Rounds
-const TARGET_BONUS_CRITTERS = 8;
-let bonusSpawnTimer = 0;
+// Population helper for hunting round (Whitetail Bucks vs Does)
+function spawnDeer(isBuck = Math.random() < 0.65) {
+  const routes = forest ? forest.getEntryRoutes() : [];
+  const route = routes.length > 0 ? routes[Math.floor(Math.random() * routes.length)] : null;
 
-// Network Broadcast Intervals
-let snapshotTimer = 0;
-let poseTimer = 0;
+  // Ensure minimum separation of 2.5m from existing living deer
+  let spawnX = route ? route.entry.x : (Math.random() < 0.5 ? -7.2 : 7.2);
+  let spawnZ = route ? route.entry.z : -5.0 - Math.random() * 4.0;
 
-// --- Spawning Logic ---
-function spawnDeer(fromCover = true) {
-  const maleKind = currentBiome === 'tropical' ? 'boar' : currentBiome === 'mountain' ? 'ibex' : 'buck';
-  const livingMales = animals.filter((a) => a.isAlive && a.kind === maleKind).length;
-  const isBuck = livingMales < 2 ? true : Math.random() < 0.52;
-
-  const coverSpots = forest.getTreeSpawnSpots();
-  const obstacles = forest.getObstacles();
-  const candidates = [];
-
-  for (let i = 0; i < coverSpots.length; i++) {
-    candidates.push({ x: coverSpots[i].x, z: coverSpots[i].z });
-  }
-  candidates.push(
-    { x: -5.8, z: -4.2 },
-    { x: -5.8, z: -6.8 },
-    { x: -5.8, z: -9.5 },
-    { x: 5.8, z: -4.2 },
-    { x: 5.8, z: -6.8 },
-    { x: 5.8, z: -9.5 },
-    { x: -3.2, z: -11.4 },
-    { x: 0.0, z: -11.4 },
-    { x: 3.2, z: -11.4 }
-  );
-
-  // Shuffle candidates
-  for (let i = candidates.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = candidates[i];
-    candidates[i] = candidates[j];
-    candidates[j] = tmp;
-  }
-
-  let chosen = null;
-  let bestScore = -1;
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i];
-    let minAnimalDist = 999;
-    for (let j = 0; j < animals.length; j++) {
-      const a = animals[j];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let tooClose = false;
+    for (let i = 0; i < animals.length; i++) {
+      const a = animals[i];
       if (!a.isAlive) continue;
-      const d = Math.hypot(c.x - a.group.position.x, c.z - a.group.position.z);
-      if (d < minAnimalDist) minAnimalDist = d;
+      const d = Math.hypot(spawnX - a.group.position.x, spawnZ - a.group.position.z);
+      if (d < 2.5) {
+        tooClose = true;
+        break;
+      }
     }
-
-    let minObsDist = 999;
-    for (let j = 0; j < obstacles.length; j++) {
-      const ob = obstacles[j];
-      const d = Math.hypot(c.x - ob.x, c.z - ob.z) - (ob.radius || 0.4);
-      if (d < minObsDist) minObsDist = d;
-    }
-
-    if (minAnimalDist >= 2.2 && minObsDist >= 0.45) {
-      chosen = c;
-      break;
-    }
-    const score = Math.min(minAnimalDist, 4.0) + Math.min(minObsDist, 1.0);
-    if (score > bestScore) {
-      bestScore = score;
-      chosen = c;
-    }
+    if (!tooClose) break;
+    spawnZ -= 1.2;
   }
-
-  const x = chosen ? chosen.x : -5.8;
-  const z = chosen ? chosen.z : -6.5;
-  const heading = Math.atan2(0 - x, -6.5 - z) + (Math.random() - 0.5) * 0.35;
 
   const deer = new BalloonDeer({
     isBuck,
-    position: new THREE.Vector3(x, 0, z),
-    heading,
-    initialState: 'CAUTIOUS_WALK',
-    biome: currentBiome,
+    position: new THREE.Vector3(spawnX, 0, spawnZ),
+    heading: spawnX < 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+    initialState: 'ENTERING',
+    route,
   });
 
   deer.networkId = nextEntityId++;
@@ -391,63 +281,17 @@ function spawnDeer(fromCover = true) {
 }
 
 function spawnBonusCritter() {
-  let x, z, heading;
-  let critter;
+  const isSquirrel = Math.random() < 0.5;
+  const startX = Math.random() < 0.5 ? -6.2 : 6.2;
+  const heading = startX < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+  const zPos = -3.5 - Math.random() * 6.5;
 
-  if (currentBiome === 'mountain' && Math.random() < 0.5) {
-    // Marmot: pops up behind snowy boulders!
-    const spots = forest.getPopUpSpots();
-    if (spots.length > 0) {
-      const sp = spots[Math.floor(Math.random() * spots.length)];
-      x = sp.x;
-      z = sp.z;
-    } else {
-      x = (Math.random() - 0.5) * 6.0;
-      z = -6.0 - Math.random() * 4.0;
-    }
-    heading = (Math.random() - 0.5) * 0.8;
-    critter = new BalloonMarmot({ position: new THREE.Vector3(x, 0, z), heading, isBonus: true });
-  } else {
-    // All other critters (Squirrel, Rabbit/Hare, Monkey, Snake, Hawk):
-    // Spawn from dense edges (x = -5.8 or +5.8, or z = -11.5), heading inward!
-    const sideRoll = Math.random();
-    if (sideRoll < 0.45) {
-      x = -5.8;
-      z = -3.8 - Math.random() * 6.5;
-      heading = Math.PI * 0.5 + (Math.random() - 0.5) * 0.4; // inward +X
-    } else if (sideRoll < 0.9) {
-      x = 5.8;
-      z = -3.8 - Math.random() * 6.5;
-      heading = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.4; // inward -X
-    } else {
-      x = (Math.random() - 0.5) * 7.0;
-      z = -11.4;
-      heading = (Math.random() - 0.5) * 0.6; // inward +Z
-    }
-
-    const pos = new THREE.Vector3(x, 0, z);
-
-    if (currentBiome === 'temperate') {
-      if (Math.random() < 0.5) {
-        critter = new BalloonSquirrel({ position: pos, heading, isBonus: true });
-      } else {
-        critter = new BalloonRabbit({ position: pos, heading, isBonus: true });
-      }
-    } else if (currentBiome === 'tropical') {
-      if (Math.random() < 0.5) {
-        critter = new BalloonMonkey({ position: pos, heading, isBonus: true });
-      } else {
-        critter = new BalloonSnake({ position: pos, heading, isBonus: true });
-      }
-    } else {
-      // mountain Hawk
-      critter = new BalloonHawk({
-        position: new THREE.Vector3(x, 2.5 + Math.random() * 0.6, z),
-        heading,
-        isBonus: true,
-      });
-    }
-  }
+  const CritterClass = isSquirrel ? BalloonSquirrel : BalloonRabbit;
+  const critter = new CritterClass({
+    position: new THREE.Vector3(startX, 0, zPos),
+    heading,
+    isBonus: true,
+  });
 
   critter.networkId = nextEntityId++;
   scene.add(critter.group);
@@ -462,14 +306,6 @@ function clearAllAnimals() {
   animals.length = 0;
   guestEntities.clear();
   activeBoss = null;
-  activeBear = null;
-}
-
-// Initial gallery wildlife
-forest.setBiome('temperate');
-sound.setBiomeAmbience('temperate');
-for (let i = 0; i < 3; i++) {
-  spawnDeer(true);
 }
 
 // --- Match Progression ---
@@ -477,171 +313,180 @@ function startMatch() {
   if (!network.isHost) return;
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
-  startRound(1);
+  startHuntingRound();
 }
 
-function startRound(roundNum) {
+function startHuntingRound() {
   if (!network.isHost) return;
-  currentRound = roundNum;
-  roundTimer = 40.0;
+  gameState = 'ROUND_1';
+  roundTimer = 60.0;
   lastTickSecond = -1;
   clearAllAnimals();
 
-  let roundHeader = 'R1 TEMPERATE';
-  let statusText = 'ROUND 1/3: HUNT WHITETAIL BUCKS! WATCH FOR DOES!';
-
-  if (roundNum === 1) {
-    currentBiome = 'temperate';
-    gameState = 'ROUND_1';
-    roundHeader = 'R1 TEMPERATE';
-    statusText = 'ROUND 1/3: HUNT WHITETAIL BUCKS! WATCH FOR DOES!';
-  } else if (roundNum === 2) {
-    currentBiome = 'tropical';
-    gameState = 'ROUND_2';
-    roundHeader = 'R2 TROPICAL';
-    statusText = 'ROUND 2/3: HUNT JUNGLE BOARS! WATCH FOR SOWS!';
-  } else {
-    currentBiome = 'mountain';
-    gameState = 'ROUND_3';
-    roundHeader = 'R3 MOUNTAINS';
-    statusText = 'ROUND 3/3: HUNT ALPINE IBEXES! WATCH FOR FEMALES!';
-  }
-
-  forest.setBiome(currentBiome);
-  sound.setBiomeAmbience(currentBiome);
+  sound.playRoundStart();
   scoreboard.setTargetVisible(false);
   scoreboard.setData({
-    round: roundHeader,
+    round: 'TEMPERATE HUNT',
     scores: playerScores,
     allPops: playerPops,
     score: playerScores[network.playerId] || 0,
     pops: playerPops[network.playerId] || 0,
     timeLeft: roundTimer,
-    statusText,
+    statusText: 'HUNT WHITETAIL BUCKS (+150)! WATCH FOR DOES (-150)!',
     statusColor: '#fbbf24',
-    isMultiplayer: network.isMultiplayer,
-    localPlayerId: network.playerId,
-    activePlayers: network.activePlayers,
-    roomCode: network.roomCode,
   });
 
-  sound.playStartFanfare();
+  // Spawn initial wave of 3-4 deer, well-spaced
+  spawnDeer(true);
+  spawnDeer(false);
+  spawnDeer(true);
 
-  for (let i = 0; i < 3; i++) {
-    spawnDeer(true);
-  }
-}
-
-function startBonus(roundNum) {
-  if (!network.isHost) return;
-  roundTimer = 20.0;
-  lastTickSecond = -1;
-  bonusSpawnTimer = 0;
-  clearAllAnimals();
-
-  let roundHeader = 'BONUS: SQUIRREL/RABBIT';
-  let statusText = 'BONUS ROUND: POP FAST SQUIRRELS & RABBITS! (+50)';
-
-  if (roundNum === 1) {
-    gameState = 'BONUS_1';
-    roundHeader = 'BONUS: SQUIRREL/RABBIT';
-    statusText = 'BEAR DEFEATED! BONUS: POP FAST SQUIRRELS & RABBITS! (+50)';
-  } else if (roundNum === 2) {
-    gameState = 'BONUS_2';
-    roundHeader = 'BONUS: MONKEY/SNAKE';
-    statusText = 'GORILLA DEFEATED! BONUS: POP MONKEYS & SLITHERING SNAKES! (+50)';
-  } else {
-    gameState = 'BONUS_3';
-    roundHeader = 'BONUS: HAWK/MARMOT';
-    statusText = 'YETI DEFEATED! BONUS: POP ALPINE HAWKS & MARMOTS! (+50)';
-  }
-
-  scoreboard.setTargetVisible(false);
-  scoreboard.setData({
-    round: roundHeader,
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer,
     scores: playerScores,
-    allPops: playerPops,
-    score: playerScores[network.playerId] || 0,
-    pops: playerPops[network.playerId] || 0,
-    timeLeft: roundTimer,
-    statusText,
-    statusColor: '#38bdf8',
+    pops: playerPops,
+    statusText: 'HUNT WHITETAIL BUCKS (+150)! WATCH FOR DOES (-150)!',
+    statusColor: '#fbbf24',
+    roundHeader: 'TEMPERATE HUNT',
   });
-
-  sound.playBonusDing();
-
-  for (let i = 0; i < TARGET_BONUS_CRITTERS; i++) {
-    spawnBonusCritter();
-  }
 }
 
-function startBossAttack(roundNum) {
+function startBossAttack() {
   if (!network.isHost) return;
-  clearAllAnimals();
+  gameState = 'BOSS_1';
   roundTimer = 0;
-  lastTickSecond = -1;
+  clearAllAnimals();
 
-  let roundHeader = 'GRIZZLY ATTACK!';
-  let statusText = 'GRIZZLY ATTACK! STOP IT BEFORE THE COUNTER!';
-  let bossKind = 'bear';
+  sound.playBearRoar();
+  sound.playBearAttack();
 
-  if (roundNum === 1) {
-    gameState = 'BOSS_1';
-    roundHeader = 'GRIZZLY ATTACK!';
-    statusText = 'GRIZZLY ATTACK! STOP IT BEFORE THE COUNTER!';
-    bossKind = 'bear';
-    sound.playBearRoar();
-    activeBoss = new BalloonBear({
-      position: new THREE.Vector3(0, 0, -15.5),
-      playerCount: network.activePlayers.length,
-    });
-  } else if (roundNum === 2) {
-    gameState = 'BOSS_2';
-    roundHeader = 'GORILLA ATTACK!';
-    statusText = 'GORILLA ATTACK! STOP IT BEFORE THE COUNTER!';
-    bossKind = 'gorilla';
-    sound.playGorillaChestBeat();
-    sound.playGorillaRoar();
-    activeBoss = new BalloonGorilla({
-      position: new THREE.Vector3(0, 0, -15.5),
-      playerCount: network.activePlayers.length,
-    });
-  } else {
-    gameState = 'BOSS_3';
-    roundHeader = 'YETI ATTACK!';
-    statusText = 'YETI ATTACK! STOP IT BEFORE THE COUNTER!';
-    bossKind = 'yeti';
-    sound.playYetiRoar();
-    activeBoss = new BalloonYeti({
-      position: new THREE.Vector3(0, 0, -15.5),
-      playerCount: network.activePlayers.length,
-    });
-  }
-
-  activeBear = activeBoss;
-  scoreboard.setTargetVisible(false);
-  scoreboard.setData({
-    round: roundHeader,
-    scores: playerScores,
-    allPops: playerPops,
-    score: playerScores[network.playerId] || 0,
-    pops: playerPops[network.playerId] || 0,
-    timeLeft: 0,
-    statusText,
-    statusColor: '#ef4444',
+  activeBoss = new BalloonBear({
+    position: new THREE.Vector3(0, 0, -15.5),
+    playerCount: network.activePlayers.length,
   });
 
   activeBoss.networkId = nextEntityId++;
   scene.add(activeBoss.group);
   animals.push(activeBoss);
+
+  scoreboard.setTargetVisible(false);
+  scoreboard.setData({
+    round: 'GRIZZLY ATTACK!',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText: 'GRIZZLY ATTACK! STOP IT BEFORE THE COUNTER!',
+    statusColor: '#ef4444',
+  });
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer: 0,
+    scores: playerScores,
+    pops: playerPops,
+    statusText: 'GRIZZLY ATTACK! STOP IT BEFORE THE COUNTER!',
+    statusColor: '#ef4444',
+    roundHeader: 'GRIZZLY ATTACK!',
+  });
 }
 
-function startBearAttack() {
-  startBossAttack(1);
+function startBonusRound() {
+  if (!network.isHost) return;
+  gameState = 'BONUS_1';
+  roundTimer = 20.0;
+  lastTickSecond = -1;
+  clearAllAnimals();
+
+  sound.playRoundStart();
+  scoreboard.setTargetVisible(false);
+  scoreboard.setData({
+    round: 'BONUS ROUND',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: roundTimer,
+    statusText: 'BONUS ROUND: POP SQUIRRELS & RABBITS! (+50)',
+    statusColor: '#38bdf8',
+  });
+
+  // Spawn 6 initial bonus critters
+  for (let i = 0; i < 6; i++) {
+    spawnBonusCritter();
+  }
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer,
+    scores: playerScores,
+    pops: playerPops,
+    statusText: 'BONUS ROUND: POP SQUIRRELS & RABBITS! (+50)',
+    statusColor: '#38bdf8',
+    roundHeader: 'BONUS ROUND',
+  });
+}
+
+function finishMatch() {
+  if (!network.isHost) return;
+  gameState = 'MATCH_COMPLETE';
+  clearAllAnimals();
+
+  sound.playRoundComplete();
+
+  let winText = '';
+  if (network.isMultiplayer) {
+    let topScore = -99999;
+    let winnerId = 1;
+    network.activePlayers.forEach((pid) => {
+      const s = playerScores[pid] || 0;
+      if (s > topScore) {
+        topScore = s;
+        winnerId = pid;
+      }
+    });
+    winText = `👑 P${winnerId} WINS WITH ${topScore} PTS!`;
+  } else {
+    const s = playerScores[1] || 0;
+    const h = scoreboard.highScore;
+    winText = `MATCH COMPLETE! FINAL SCORE: ${s} (HIGH: ${h})`;
+  }
+
+  scoreboard.setTargetVisible(true, 'PLAY AGAIN', 2.0);
+  scoreboard.setData({
+    round: 'MATCH COMPLETE',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText: winText,
+    statusColor: '#fbbf24',
+  });
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer: 0,
+    scores: playerScores,
+    pops: playerPops,
+    statusText: winText,
+    statusColor: '#fbbf24',
+    roundHeader: 'MATCH COMPLETE',
+  });
+
+  // Spawn peaceful idle deer in the background
+  spawnDeer(true);
+  spawnDeer(false);
 }
 
 function handleStartTargetHit(shooterPlayerId = 1) {
-  if (!scoreboard.isTargetActive()) return;
+  if (!scoreboard || !scoreboard.isTargetActive()) return;
   const targetPos = scoreboard.getTargetWorldPosition();
   particles.spawnPopBurst(targetPos, 0xef233c, 24);
   sound.playBalloonPop(true);
@@ -650,154 +495,99 @@ function handleStartTargetHit(shooterPlayerId = 1) {
 
   if (gameState === 'IDLE' || gameState === 'GAME_OVER' || gameState === 'MATCH_COMPLETE') {
     startMatch();
-  } else if (gameState === 'INTERMISSION_1') {
-    startRound(2);
-  } else if (gameState === 'INTERMISSION_2') {
-    startRound(3);
   }
 }
 
 // --- Synchronized Visual & Audio FX Execution ---
 function executeFx(fx) {
-  const point = fx.point ? new THREE.Vector3(...fx.point) : new THREE.Vector3();
-  const origin = fx.origin ? new THREE.Vector3(...fx.origin) : null;
-  const hitPoint = fx.hitPoint ? new THREE.Vector3(...fx.hitPoint) : null;
-  const shooterCfg = PLAYER_CONFIGS[fx.playerId] || PLAYER_CONFIGS[1];
+  const point = fx.point
+    ? new THREE.Vector3(fx.point[0], fx.point[1], fx.point[2])
+    : new THREE.Vector3();
 
-  // Render remote tracer if shot by teammate
-  if (fx.playerId !== network.playerId && origin && hitPoint) {
-    pistol.spawnRemoteTracer(origin, hitPoint, shooterCfg.colorHex);
-  }
-
-  if (fx.fxType === 'start_target') {
-    const burstPos = fx.point ? new THREE.Vector3(...fx.point) : scoreboard.getTargetWorldPosition();
-    particles.spawnPopBurst(burstPos, 0xef233c, 24);
-    sound.playBalloonPop(true);
-    return;
-  }
-
-  if (fx.fxType === 'wound') {
-    particles.spawnAirLeakPuff(point, fx.color || 0xffffff, 14);
-    particles.spawnScorePopup(point, fx.text, fx.textColor || '#f97316');
-    scoreboard.setData({
-      scores: playerScores,
-      allPops: playerPops,
-      score: playerScores[network.playerId] || 0,
-      pops: playerPops[network.playerId] || 0,
-      statusText: fx.text,
-      statusColor: fx.textColor || '#f97316',
-    });
-    if (
-      fx.sound === 'bear_flinch' ||
-      fx.sound === 'gorilla_flinch' ||
-      fx.sound === 'yeti_flinch' ||
-      fx.sound === 'boss_flinch'
-    ) {
-      sound.playBossRoar(fx.kind);
+  if (fx.fxType === 'kill') {
+    const shardCount = fx.kind === 'bear' ? 48 : 24;
+    particles.spawnPopBurst(point, fx.color, shardCount);
+    if (fx.text) {
+      particles.spawnScorePopup(point, fx.text, fx.textColor || '#fbbf24');
     }
-  } else if (fx.fxType === 'kill') {
-    const isBoss = fx.kind === 'bear' || fx.kind === 'gorilla' || fx.kind === 'yeti';
-    const burstCount = isBoss ? 45 : 24;
-    particles.spawnPopBurst(point, fx.color || 0xd97706, burstCount);
-    particles.spawnScorePopup(point, fx.text, fx.textColor || '#38bdf8');
 
-    if (fx.sound === 'doe_fail') {
+    if (fx.kind === 'doe' || fx.sound === 'doe_fail') {
       sound.playDoeDeflate();
-      sound.playEliminatedBuzzer();
-    } else if (
-      fx.sound === 'bear_slain' ||
-      fx.sound === 'gorilla_slain' ||
-      fx.sound === 'yeti_slain' ||
-      fx.sound === 'boss_slain'
-    ) {
+      sound.playPenaltyBuzzer();
+    } else if (fx.kind === 'bear' || fx.sound === 'bear_slain') {
       sound.playBalloonPop(true);
-      sound.playBonusDing();
       sound.playRoundComplete();
+    } else if (fx.isBonus) {
+      sound.playBonusDing();
     } else {
-      sound.playBalloonPop(Boolean(fx.isBuck));
-      if (fx.isBonus) {
-        sound.playBonusDing();
-      }
+      sound.playBalloonPop(true);
     }
-
-    scoreboard.setData({
-      scores: playerScores,
-      allPops: playerPops,
-      score: playerScores[network.playerId] || 0,
-      pops: playerPops[network.playerId] || 0,
-      statusText: fx.text,
-      statusColor: fx.textColor || '#38bdf8',
-    });
+  } else if (fx.fxType === 'wound') {
+    particles.spawnPopBurst(point, fx.color, 12);
+    if (fx.text) {
+      particles.spawnScorePopup(point, fx.text, fx.textColor || '#f97316');
+    }
+    if (fx.sound === 'bear_flinch') {
+      sound.playRubberSqueak();
+    } else {
+      sound.playRubberSqueak();
+      sound.playDeerSnort();
+    }
+  } else if (fx.fxType === 'tracer') {
+    if (fx.origin && fx.hitPoint) {
+      const cfg = PLAYER_CONFIGS[fx.playerId] || PLAYER_CONFIGS[1];
+      pistol.spawnRemoteTracer(
+        new THREE.Vector3(...fx.origin),
+        new THREE.Vector3(...fx.hitPoint),
+        cfg.colorHex
+      );
+    }
   }
 }
 
-// --- Host Authoritative Shot Validation ---
-function handleAuthoritativeShot(shot) {
+// --- Authoritative Host Shot Resolution ---
+function resolveShotAuthoritatively(shot) {
   if (!network.isHost) return;
 
-  if (shot.hitStartTarget && scoreboard.isTargetActive()) {
+  const cfg = PLAYER_CONFIGS[shot.playerId] || PLAYER_CONFIGS[1];
+
+  // 1. Check if Start/Next Target was hit
+  if (shot.hitStartTarget && scoreboard && scoreboard.isTargetActive()) {
     handleStartTargetHit(shot.playerId);
-    const targetPos = scoreboard.getTargetWorldPosition();
     network.broadcast({
       type: 'fx',
       playerId: shot.playerId,
-      fxType: 'start_target',
-      point: [targetPos.x, targetPos.y, targetPos.z],
-      origin: shot.origin,
-      hitPoint: shot.hitPoint,
+      fxType: 'target_hit',
+      point: shot.hitPoint,
     });
     return;
   }
 
-  const isActiveCombat =
-    gameState === 'ROUND_1' ||
-    gameState === 'ROUND_2' ||
-    gameState === 'ROUND_3' ||
-    gameState === 'BOSS_1' ||
-    gameState === 'BOSS_2' ||
-    gameState === 'BOSS_3' ||
-    gameState === 'BEAR_ATTACK' ||
-    gameState === 'BONUS_1' ||
-    gameState === 'BONUS_2' ||
-    gameState === 'BONUS_3';
-
-  if (shot.targetId && isActiveCombat) {
-    const targetAnimal = animals.find((a) => a.networkId === shot.targetId && a.isAlive);
-    if (targetAnimal) {
-      const popData = targetAnimal.pop(shot.part || 'body');
+  // 2. Check Animal Hits
+  if (shot.targetId) {
+    const animal = animals.find((a) => a.networkId === shot.targetId);
+    if (animal && animal.isAlive) {
+      const popData = animal.pop(shot.part || 'body');
       if (popData) {
-        const shooterId = shot.playerId;
-        const curScore = playerScores[shooterId] || 0;
-        playerScores[shooterId] = Math.max(-9999, curScore + popData.points);
-        if (popData.isKilled && popData.points > 0) {
-          playerPops[shooterId] = (playerPops[shooterId] || 0) + 1;
+        playerScores[shot.playerId] = (playerScores[shot.playerId] || 0) + popData.points;
+        if (popData.isKilled) {
+          playerPops[shot.playerId] = (playerPops[shot.playerId] || 0) + 1;
         }
 
-        // BOSS SLAIN: +500 to killer, +200 SURVIVAL BONUS to all other active players!
-        const isBossKind = popData.kind === 'bear' || popData.kind === 'gorilla' || popData.kind === 'yeti';
+        const isBossKind = popData.kind === 'bear';
+        const isFemaleKind = popData.kind === 'doe';
+
+        // Survival bonus if boss defeated
         if (isBossKind && popData.isFatal) {
           network.activePlayers.forEach((pid) => {
-            if (pid !== shooterId) {
-              playerScores[pid] = (playerScores[pid] || 0) + 200;
-            }
+            playerScores[pid] = (playerScores[pid] || 0) + 200;
           });
         }
 
-        const cfg = PLAYER_CONFIGS[shooterId] || PLAYER_CONFIGS[1];
-        const prefix = network.isMultiplayer ? `${cfg.label}: ` : '';
-        const fullBonusText = `${prefix}${popData.bonusText}`;
-
-        const isFemaleKind = (
-          popData.kind === 'doe' ||
-          popData.kind === 'sow' ||
-          popData.kind === 'ibex_doe' ||
-          popData.kind === 'hind' ||
-          popData.kind === 'ewe'
-        );
-
+        const fullBonusText = `${cfg.label}: ${popData.bonusText}`;
         const fxPayload = {
           type: 'fx',
-          playerId: shooterId,
+          playerId: shot.playerId,
           fxType: popData.isKilled ? 'kill' : 'wound',
           point: [popData.position.x, popData.position.y, popData.position.z],
           color: popData.color,
@@ -814,31 +604,25 @@ function handleAuthoritativeShot(shot) {
         executeFx(fxPayload);
         network.broadcast(fxPayload);
 
-        // Immediate replacement if bonus critter was popped to keep clearing lively!
-        const inBonusRound =
-          gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3';
-        if (inBonusRound && popData.isBonus) {
+        // Immediate replacement for bonus round to keep clearing lively
+        if (gameState === 'BONUS_1' && popData.isBonus) {
           spawnBonusCritter();
         }
 
-        // Boss defeated -> Transition to corresponding Bonus round!
+        // Boss defeated -> Transition to Bonus round
         if (isBossKind && popData.isFatal) {
           setTimeout(() => {
-            if (gameState === 'BOSS_1' || gameState === 'BEAR_ATTACK') {
-              startBonus(1);
-            } else if (gameState === 'BOSS_2') {
-              startBonus(2);
-            } else if (gameState === 'BOSS_3') {
-              startBonus(3);
+            if (gameState === 'BOSS_1') {
+              startBonusRound();
             }
-          }, 800);
+          }, 1000);
         }
         return;
       }
     }
   }
 
-  // Miss: Broadcast tracer only to other players
+  // Miss: Broadcast tracer to peers
   network.broadcast({
     type: 'fx',
     playerId: shot.playerId,
@@ -848,431 +632,172 @@ function handleAuthoritativeShot(shot) {
   });
 }
 
-// --- Shooting & Hit Handling (Trigger Pull / Mouse Click) ---
+// --- Local Shot Handling ---
 function handleShot() {
-  initAmbience();
+  sound.ensureContext();
+  if (!pistol) return;
 
-  const hit = pistol.fire(animals, scoreboard.targetHitbox);
+  const hit = pistol.fire(animals, scoreboard ? scoreboard.targetHitbox : null);
   const ray = pistol.getMuzzleRay();
-  const originArr = [ray.origin.x, ray.origin.y, ray.origin.z];
-  const hitPointArr = hit && hit.point
+  const origin = [ray.origin.x, ray.origin.y, ray.origin.z];
+  const hitPoint = hit && hit.point
     ? [hit.point.x, hit.point.y, hit.point.z]
-    : [ray.origin.x + ray.direction.x * 16, ray.origin.y + ray.direction.y * 16, ray.origin.z + ray.direction.z * 16];
+    : [
+        ray.origin.x + ray.direction.x * 18.0,
+        ray.origin.y + ray.direction.y * 18.0,
+        ray.origin.z + ray.direction.z * 18.0,
+      ];
 
-  // If Guest: Send shot packet to Host for authoritative validation
-  if (!network.isHost) {
-    network.sendToHost({
-      type: 'shot',
-      playerId: network.playerId,
-      targetId: (hit && hit.type === 'animal' && hit.animal) ? hit.animal.networkId : null,
-      part: hit ? hit.part : null,
-      hitStartTarget: Boolean(hit && hit.type === 'start_target' && scoreboard.isTargetActive()),
-      origin: originArr,
-      hitPoint: hitPointArr,
-    });
-    return;
-  }
-
-  // If Host: Authoritatively resolve hit locally
-  handleAuthoritativeShot({
-    playerId: 1,
-    targetId: (hit && hit.type === 'animal' && hit.animal) ? hit.animal.networkId : null,
-    part: hit ? hit.part : null,
-    hitStartTarget: Boolean(hit && hit.type === 'start_target' && scoreboard.isTargetActive()),
-    origin: originArr,
-    hitPoint: hitPointArr,
-  });
-}
-
-// --- Host State Broadcasting (~20 Hz) ---
-function broadcastHostSnapshot() {
-  if (!network.isHost || !network.isMultiplayer) return;
-
-  const entities = animals.map((a) => ({
-    id: a.networkId,
-    kind: a.kind,
-    isBuck: Boolean(a.isBuck),
-    color: a.color,
-    x: a.group.position.x,
-    y: a.group.position.y,
-    z: a.group.position.z,
-    heading: a.heading ?? a.group.rotation.y,
-    state: a.state || 'WALK',
-    scale: a.group.scale.x,
-    hp: a.hp ?? (a.health ?? 0),
-    maxHp: a.maxHp ?? (a.maxHealth ?? 0),
-  }));
-
-  network.broadcast({
-    type: 'state',
-    gameState,
-    currentRound,
-    biome: currentBiome,
-    timeLeft: roundTimer,
-    targetVisible: scoreboard.isTargetActive(),
-    targetLabel: scoreboard.targetLabel || 'SHOOT FOR NEXT ROUND!',
-    scores: playerScores,
-    allPops: playerPops,
-    activePlayers: network.activePlayers,
-    entities,
-  });
-}
-
-// --- Guest State Snapshot Application ---
-function applyHostSnapshot(data) {
-  if (network.isHost) return;
-
-  gameState = data.gameState;
-  currentRound = data.currentRound;
-  roundTimer = data.timeLeft;
-  playerScores = { ...data.scores };
-  playerPops = { ...data.allPops };
-
-  if (data.biome && data.biome !== currentBiome) {
-    currentBiome = data.biome;
-    forest.setBiome(currentBiome);
-  }
-
-  let roundHeader = `ROUND ${currentRound}/3`;
-  if (gameState === 'ROUND_1') roundHeader = 'R1 TEMPERATE';
-  else if (gameState === 'BOSS_1' || gameState === 'BEAR_ATTACK') roundHeader = 'GRIZZLY ATTACK!';
-  else if (gameState === 'BONUS_1') roundHeader = 'BONUS: SQUIRREL/HARE';
-  else if (gameState === 'INTERMISSION_1') roundHeader = 'R1 COMPLETE';
-  else if (gameState === 'ROUND_2') roundHeader = 'R2 TROPICAL';
-  else if (gameState === 'BOSS_2') roundHeader = 'GORILLA ATTACK!';
-  else if (gameState === 'BONUS_2') roundHeader = 'BONUS: MONKEY/SNAKE';
-  else if (gameState === 'INTERMISSION_2') roundHeader = 'R2 COMPLETE';
-  else if (gameState === 'ROUND_3') roundHeader = 'R3 MOUNTAINS';
-  else if (gameState === 'BOSS_3') roundHeader = 'YETI ATTACK!';
-  else if (gameState === 'BONUS_3') roundHeader = 'BONUS: HAWK/MARMOT';
-  else if (gameState === 'MATCH_COMPLETE') roundHeader = 'MATCH COMPLETE';
-  else if (gameState === 'GAME_OVER') roundHeader = 'GAME OVER';
-
-  scoreboard.setData({
-    round: roundHeader,
-    timeLeft: data.timeLeft,
-    scores: playerScores,
-    allPops: playerPops,
-    score: playerScores[network.playerId] || 0,
-    pops: playerPops[network.playerId] || 0,
-    activePlayers: data.activePlayers,
-    isMultiplayer: true,
-    roomCode: network.roomCode,
-    localPlayerId: network.playerId,
-  });
-
-  scoreboard.setTargetVisible(data.targetVisible, data.targetLabel);
-
-  // Synchronize Animals on Guest
-  const snapshotIds = new Set(data.entities.map((e) => e.id));
-
-  data.entities.forEach((e) => {
-    let a = guestEntities.get(e.id);
-    if (!a) {
-      if (e.kind === 'bear') {
-        a = new BalloonBear({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          playerCount: network.activePlayers.length,
-        });
-        a.setHp(e.hp, e.maxHp);
-      } else if (e.kind === 'gorilla') {
-        a = new BalloonGorilla({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          playerCount: network.activePlayers.length,
-        });
-        a.setHp(e.hp, e.maxHp);
-      } else if (e.kind === 'yeti') {
-        a = new BalloonYeti({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          playerCount: network.activePlayers.length,
-        });
-        a.setHp(e.hp, e.maxHp);
-      } else if (e.kind === 'buck' || e.kind === 'doe') {
-        a = new BalloonDeer({
-          isBuck: e.isBuck,
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-          initialState: e.state,
-          biome: 'temperate',
-        });
-      } else if (e.kind === 'boar' || e.kind === 'sow' || e.kind === 'stag' || e.kind === 'hind') {
-        a = new BalloonDeer({
-          isBuck: e.isBuck,
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-          initialState: e.state,
-          biome: 'tropical',
-        });
-      } else if (e.kind === 'ibex' || e.kind === 'ibex_doe' || e.kind === 'ram' || e.kind === 'ewe') {
-        a = new BalloonDeer({
-          isBuck: e.isBuck,
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-          initialState: e.state,
-          biome: 'mountain',
-        });
-      } else if (e.kind === 'squirrel') {
-        a = new BalloonSquirrel({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      } else if (e.kind === 'hare' || e.kind === 'rabbit') {
-        a = new BalloonHare({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      } else if (e.kind === 'monkey') {
-        a = new BalloonMonkey({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      } else if (e.kind === 'snake') {
-        a = new BalloonSnake({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      } else if (e.kind === 'hawk' || e.kind === 'duck') {
-        a = new BalloonHawk({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      } else if (e.kind === 'marmot') {
-        a = new BalloonMarmot({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      } else {
-        a = new BalloonSquirrel({
-          position: new THREE.Vector3(e.x, e.y, e.z),
-          heading: e.heading,
-          color: e.color,
-        });
-      }
-
-      a.networkId = e.id;
-      a.targetPos = new THREE.Vector3(e.x, e.y, e.z);
-      a.targetHeading = e.heading;
-      scene.add(a.group);
-      animals.push(a);
-      guestEntities.set(e.id, a);
-    } else {
-      if (!a.targetPos) a.targetPos = new THREE.Vector3();
-      a.targetPos.set(e.x, e.y, e.z);
-      a.targetHeading = e.heading;
-      a.isAlive = true;
-      if (e.state) a.state = e.state;
-      if (e.scale) a.group.scale.setScalar(e.scale);
-      const isBossKind = e.kind === 'bear' || e.kind === 'gorilla' || e.kind === 'yeti';
-      if (isBossKind && a.setHp) {
-        a.setHp(e.hp, e.maxHp);
-      }
-    }
-  });
-
-  // Remove animals no longer in host snapshot
-  guestEntities.forEach((a, id) => {
-    if (!snapshotIds.has(id)) {
-      a.destroy(scene);
-      guestEntities.delete(id);
-      const idx = animals.indexOf(a);
-      if (idx !== -1) animals.splice(idx, 1);
-    }
-  });
-}
-
-// --- Local Pose Broadcast (~15 Hz) ---
-const tmpHeadPos = new THREE.Vector3();
-const tmpHeadRot = new THREE.Quaternion();
-
-function broadcastLocalPose() {
-  if (!network.isMultiplayer) return;
-
-  camera.getWorldPosition(tmpHeadPos);
-  camera.getWorldQuaternion(tmpHeadRot);
-
-  const ray = pistol.getMuzzleRay();
-
-  const posePayload = {
-    type: 'pose',
+  const shotPayload = {
+    type: 'shot',
     playerId: network.playerId,
-    head: {
-      p: [tmpHeadPos.x, tmpHeadPos.y, tmpHeadPos.z],
-      q: [tmpHeadRot.x, tmpHeadRot.y, tmpHeadRot.z, tmpHeadRot.w],
-    },
-    pistol: {
-      p: [ray.origin.x, ray.origin.y, ray.origin.z],
-      aim: [ray.direction.x, ray.direction.y, ray.direction.z],
-    },
+    targetId: hit && hit.type === 'animal' ? hit.animal.networkId : null,
+    part: hit && hit.type === 'animal' ? hit.part : null,
+    hitStartTarget: Boolean(hit && hit.type === 'start_target'),
+    origin,
+    hitPoint,
   };
 
   if (network.isHost) {
-    network.broadcast(posePayload);
+    resolveShotAuthoritatively(shotPayload);
   } else {
-    network.sendToHost(posePayload);
+    network.sendToHost(shotPayload);
   }
 }
 
-// --- Network Event Listeners ---
-network.onStatusChange = (statusText, isError = false) => {
-  statusEl.textContent = statusText;
-  statusEl.style.color = isError ? '#ef4444' : '#94a3b8';
-};
-
-network.onPlayersChanged = (activePlayers, localPlayerId) => {
-  updatePlayerRigLane(localPlayerId);
-
-  // Update HUD player slot badges
-  if (slotP1) {
-    const hasP1 = activePlayers.includes(1);
-    slotP1.className = `slot-badge p1 ${hasP1 ? '' : 'waiting'}`;
-    slotP1.innerHTML = `<span class="dot"></span> P1 (Host) ${hasP1 ? 'Ready' : 'Open'}`;
-  }
-  if (slotP2) {
-    const hasP2 = activePlayers.includes(2);
-    slotP2.className = `slot-badge p2 ${hasP2 ? '' : 'waiting'}`;
-    slotP2.innerHTML = `<span class="dot"></span> P2 (Left) ${hasP2 ? 'Ready' : 'Open'}`;
-  }
-  if (slotP3) {
-    const hasP3 = activePlayers.includes(3);
-    slotP3.className = `slot-badge p3 ${hasP3 ? '' : 'waiting'}`;
-    slotP3.innerHTML = `<span class="dot"></span> P3 (Right) ${hasP3 ? 'Ready' : 'Open'}`;
-  }
-
-  scoreboard.setData({
-    activePlayers,
-    localPlayerId,
-    isMultiplayer: network.isMultiplayer,
-    roomCode: network.roomCode,
-    scores: playerScores,
-    allPops: playerPops,
-  });
-};
-
-network.onStateSnapshot = (data) => applyHostSnapshot(data);
-network.onShot = (shot) => handleAuthoritativeShot(shot);
-network.onFx = (fx) => executeFx(fx);
-network.onPose = (poseData) => {
-  const avatar = remoteAvatars.get(poseData.playerId);
-  if (avatar) {
-    avatar.setPose(poseData.head, poseData.pistol);
+// --- Network Message Handlers ---
+network.onShot = (shot) => {
+  if (network.isHost) {
+    resolveShotAuthoritatively(shot);
   }
 };
 
-// --- WebXR Controller Handshake ---
-let primaryController = null;
+network.onFx = (fx) => {
+  executeFx(fx);
+};
 
-function onXRControllerConnected(evt) {
-  const handedness = evt.data && evt.data.handedness;
-  if (!primaryController || handedness === 'right') {
-    primaryController = evt.target;
-    pistol.attachToController(primaryController);
-  }
-}
+network.onPose = (data) => {
+  const avatar = remoteAvatars.get(data.playerId);
+  if (avatar) avatar.updatePose(data);
+};
 
-function onXRSelectStart(evt) {
-  initAmbience();
-  if (primaryController !== evt.target) {
-    primaryController = evt.target;
-    pistol.attachToController(primaryController);
-  }
-  handleShot();
-}
+network.onStateSnapshot = (snap) => {
+  if (snap.type === 'state') {
+    gameState = snap.gameState;
+    roundTimer = snap.roundTimer;
+    if (snap.scores) playerScores = { ...playerScores, ...snap.scores };
+    if (snap.pops) playerPops = { ...playerPops, ...snap.pops };
 
-controller0.addEventListener('connected', onXRControllerConnected);
-controller1.addEventListener('connected', onXRControllerConnected);
-controller0.addEventListener('selectstart', onXRSelectStart);
-controller1.addEventListener('selectstart', onXRSelectStart);
-
-// --- WebXR Session Handling ---
-let currentSession = null;
-
-async function startXR(mode) {
-  if (!navigator.xr) return;
-  if (currentSession) {
-    await currentSession.end();
+    if (scoreboard) {
+      scoreboard.setData({
+        round: snap.roundHeader,
+        scores: playerScores,
+        allPops: playerPops,
+        score: playerScores[network.playerId] || 0,
+        pops: playerPops[network.playerId] || 0,
+        timeLeft: roundTimer,
+        statusText: snap.statusText,
+        statusColor: snap.statusColor || '#fbbf24',
+      });
+    }
     return;
   }
 
-  const sessionInit = {
-    optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
-  };
+  if (snap.type === 'sync' && snap.entities) {
+    const activeIds = new Set();
 
-  try {
-    const session = await navigator.xr.requestSession(mode, sessionInit);
-    currentSession = session;
+    snap.entities.forEach((e) => {
+      activeIds.add(e.id);
+      let a = guestEntities.get(e.id);
 
-    const isAR = mode === 'immersive-ar';
-    if (isAR) {
-      renderer.setClearColor(0x000000, 0);
-      scene.background = null;
-      forest.setARMode(true);
-    } else {
-      renderer.setClearColor(0x0d1117, 1);
-      scene.background = null;
-      forest.setARMode(false);
-    }
+      if (!a) {
+        if (e.kind === 'buck' || e.kind === 'doe') {
+          a = new BalloonDeer({
+            isBuck: e.isBuck,
+            position: new THREE.Vector3(e.x, e.y, e.z),
+            heading: e.heading,
+            initialState: e.state,
+          });
+        } else if (e.kind === 'bear') {
+          a = new BalloonBear({
+            position: new THREE.Vector3(e.x, e.y, e.z),
+            playerCount: network.activePlayers.length,
+          });
+          activeBoss = a;
+        } else if (e.kind === 'squirrel') {
+          a = new BalloonSquirrel({
+            position: new THREE.Vector3(e.x, e.y, e.z),
+            heading: e.heading,
+          });
+        } else if (e.kind === 'rabbit') {
+          a = new BalloonRabbit({
+            position: new THREE.Vector3(e.x, e.y, e.z),
+            heading: e.heading,
+          });
+        }
 
-    session.addEventListener('end', () => {
-      currentSession = null;
-      primaryController = null;
-      forest.setARMode(false);
-      pistol.attachToDesktop();
-      if (crosshairEl) crosshairEl.style.display = 'block';
-      if (hudEl) hudEl.style.display = 'flex';
-      statusEl.textContent = 'WebXR session ended. Returned to desktop mode.';
+        if (a) {
+          a.networkId = e.id;
+          scene.add(a.group);
+          animals.push(a);
+          guestEntities.set(e.id, a);
+        }
+      }
+
+      if (a) {
+        a.group.position.set(e.x, e.y, e.z);
+        a.heading = e.heading;
+        a.group.rotation.y = e.heading;
+        a.state = e.state;
+        if (e.hp !== undefined && a.setHp) a.setHp(e.hp, e.maxHp);
+      }
     });
 
-    if (crosshairEl) crosshairEl.style.display = 'none';
-    if (hudEl) hudEl.style.display = 'none';
-
-    await renderer.xr.setSession(session);
-    if (renderer.xr.setFoveation) renderer.xr.setFoveation(1.0);
-    statusEl.textContent = `Running in ${isAR ? 'AR (Passthrough Gallery)' : 'VR'} mode on Quest 3.`;
-  } catch (err) {
-    statusEl.textContent = `Failed to start ${mode}: ${err.message}`;
+    for (const [id, a] of guestEntities.entries()) {
+      if (!activeIds.has(id)) {
+        a.destroy(scene);
+        const idx = animals.indexOf(a);
+        if (idx !== -1) animals.splice(idx, 1);
+        guestEntities.delete(id);
+      }
+    }
   }
-}
+};
 
-async function checkXRSupport() {
-  if (!navigator.xr) {
-    statusEl.textContent = 'Desktop mode (WebXR headset not detected). Aim with mouse, Click to shoot!';
-    return;
+network.onPlayersChanged = (activePlayers, localId) => {
+  updatePlayerRigLane(localId);
+
+  slotP1.className = `slot-badge p1 ${activePlayers.includes(1) ? '' : 'waiting'}`;
+  slotP1.innerHTML = `<span class="dot"></span> P1 ${activePlayers.includes(1) ? 'Ready' : 'Open'}`;
+
+  slotP2.className = `slot-badge p2 ${activePlayers.includes(2) ? '' : 'waiting'}`;
+  slotP2.innerHTML = `<span class="dot"></span> P2 ${activePlayers.includes(2) ? 'Ready' : 'Open'}`;
+
+  slotP3.className = `slot-badge p3 ${activePlayers.includes(3) ? '' : 'waiting'}`;
+  slotP3.innerHTML = `<span class="dot"></span> P3 ${activePlayers.includes(3) ? 'Ready' : 'Open'}`;
+
+  if (scoreboard) {
+    scoreboard.setData({
+      isMultiplayer: network.isMultiplayer,
+      localPlayerId: localId,
+      activePlayers,
+      roomCode: network.roomCode,
+    });
   }
-  const [vrOk, arOk] = await Promise.all([
-    navigator.xr.isSessionSupported('immersive-vr'),
-    navigator.xr.isSessionSupported('immersive-ar'),
-  ]);
-  btnVR.disabled = !vrOk;
-  btnAR.disabled = !arOk;
-  statusEl.textContent =
-    vrOk || arOk
-      ? `Ready — AR (Passthrough): ${arOk ? 'yes' : 'no'}, VR: ${vrOk ? 'yes' : 'no'}`
-      : 'Desktop Preview mode. Aim with mouse, Click to shoot!';
-}
+};
 
-btnAR.addEventListener('click', () => startXR('immersive-ar'));
-btnVR.addEventListener('click', () => startXR('immersive-vr'));
-checkXRSupport();
+network.onStatusChange = (msg) => {
+  if (statusEl) statusEl.textContent = msg;
+};
 
-// --- Multiplayer Lobby UI Listeners ---
+// --- Lobby UI Listeners ---
 btnSolo.addEventListener('click', () => {
   btnSolo.classList.add('active');
   btnHost.classList.remove('active');
   btnJoin.classList.remove('active');
   joinContainer.style.display = 'none';
   roomBanner.style.display = 'none';
-
   network.initSolo();
-  updatePlayerRigLane(1);
 });
 
 btnHost.addEventListener('click', async () => {
@@ -1280,14 +805,14 @@ btnHost.addEventListener('click', async () => {
   btnSolo.classList.remove('active');
   btnJoin.classList.remove('active');
   joinContainer.style.display = 'none';
-
   try {
     const code = await network.hostRoom();
     roomBanner.style.display = 'flex';
     roomCodeVal.textContent = code;
-    roomRole.textContent = 'You are Player 1 (Host, Center)';
+    roomRole.textContent = 'Hosting Room (Center Lane P1 Gold)';
   } catch (err) {
-    console.error('Failed to host room:', err);
+    alert(`Could not host room: ${err.message}`);
+    btnSolo.click();
   }
 });
 
@@ -1322,16 +847,7 @@ roomInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') submitJoinRoom();
 });
 
-// Check ?room=XXXX URL parameter on page load
-const urlParams = new URLSearchParams(window.location.search);
-const roomParam = urlParams.get('room');
-if (roomParam && roomParam.length === 4) {
-  roomInput.value = roomParam;
-  btnJoin.click();
-  submitJoinRoom().catch((e) => console.warn('Auto-join failed:', e));
-}
-
-// --- Desktop Mouse Aiming & Shooting Controls ---
+// --- Mouse Controls ---
 const mouseRaycaster = new THREE.Raycaster();
 const mouseCoords = new THREE.Vector2();
 const aimPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 6.5);
@@ -1350,250 +866,313 @@ window.addEventListener('mousemove', (e) => {
 
   mouseRaycaster.setFromCamera(mouseCoords, camera);
   if (mouseRaycaster.ray.intersectPlane(aimPlane, aimIntersection)) {
-    pistol.setDesktopAim(aimIntersection);
+    if (pistol) pistol.setDesktopAim(aimIntersection);
+  }
+});
+
+window.addEventListener('pointerdown', (e) => {
+  if (renderer.xr.isPresenting) return;
+  if (e.button === 0 && !e.target.closest('#hud')) {
+    handleShot();
+  }
+});
+
+// --- WebXR Setup ---
+let activeSession = null;
+let controller = null;
+
+function setupXRControllers() {
+  controller = renderer.xr.getController(0);
+  controller.addEventListener('selectstart', () => {
+    handleShot();
+  });
+  playerRig.add(controller);
+
+  renderer.xr.addEventListener('sessionstart', () => {
+    activeSession = renderer.xr.getSession();
+    if (pistol) pistol.attachToController(controller);
+    if (crosshairEl) crosshairEl.style.display = 'none';
+  });
+
+  renderer.xr.addEventListener('sessionend', () => {
+    activeSession = null;
+    if (pistol) pistol.attachToDesktop();
+    if (crosshairEl) crosshairEl.style.display = 'block';
+  });
+}
+
+async function checkXRSupport() {
+  if ('xr' in navigator) {
+    try {
+      const arSupported = await navigator.xr.isSessionSupported('immersive-ar');
+      const vrSupported = await navigator.xr.isSessionSupported('immersive-vr');
+
+      if (btnAR) {
+        btnAR.disabled = !arSupported;
+        if (arSupported) btnAR.textContent = 'Enter AR (Passthrough)';
+      }
+      if (btnVR) {
+        btnVR.disabled = !vrSupported;
+        if (vrSupported) btnVR.textContent = 'Enter VR';
+      }
+
+      if (arSupported || vrSupported) {
+        if (statusEl) statusEl.textContent = 'Meta Quest ready. Select mode or play on Desktop.';
+      } else {
+        if (statusEl) statusEl.textContent = 'Playing in Desktop Browser mode.';
+      }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = 'Desktop browser mode active.';
+    }
+  } else {
+    if (statusEl) statusEl.textContent = 'WebXR unavailable. Desktop mode active.';
+  }
+}
+
+async function startXRSession(mode = 'immersive-ar') {
+  if (!navigator.xr) return;
+  try {
+    const session = await navigator.xr.requestSession(mode, {
+      requiredFeatures: ['local-floor'],
+      optionalFeatures: ['dom-overlay', 'hand-tracking'],
+      domOverlay: { root: document.body },
+    });
+    renderer.xr.setSession(session);
+  } catch (err) {
+    console.warn(`Could not start ${mode}:`, err);
+  }
+}
+
+if (btnAR) btnAR.addEventListener('click', () => startXRSession('immersive-ar'));
+if (btnVR) btnVR.addEventListener('click', () => startXRSession('immersive-vr'));
+
+// --- Main Simulation & Render Loop ---
+let lastFrameTime = performance.now();
+let syncTimer = 0;
+let poseTimer = 0;
+
+function animate(currentTime) {
+  renderer.setAnimationLoop(animate);
+
+  const dt = Math.min((currentTime - lastFrameTime) * 0.001, 0.08);
+  lastFrameTime = currentTime;
+
+  // 1. Update Game Timers (Host Authoritative)
+  if (network.isHost) {
+    if (gameState === 'ROUND_1' || gameState === 'BONUS_1') {
+      roundTimer -= dt;
+      const currentSecond = Math.ceil(roundTimer);
+
+      if (currentSecond <= 5 && currentSecond > 0 && currentSecond !== lastTickSecond) {
+        lastTickSecond = currentSecond;
+        sound.playCountdownTick();
+      }
+
+      if (roundTimer <= 0) {
+        roundTimer = 0;
+        if (gameState === 'ROUND_1') {
+          startBossAttack();
+        } else if (gameState === 'BONUS_1') {
+          finishMatch();
+        }
+      }
+    }
   }
 
-  camera.rotation.y = -mouseCoords.x * 0.28;
-  camera.rotation.x = mouseCoords.y * 0.14;
-});
+  // 2. Population Maintenance
+  if (network.isHost) {
+    if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
+      const livingCount = animals.filter((a) => a.isAlive).length;
+      if (livingCount < 3) {
+        spawnDeer(Math.random() < 0.5);
+      }
+    } else if (gameState === 'ROUND_1') {
+      const livingCount = animals.filter((a) => a.isAlive).length;
+      if (livingCount < 4) {
+        spawnDeer(Math.random() < 0.65);
+      }
+    } else if (gameState === 'BONUS_1') {
+      const livingCount = animals.filter((a) => a.isAlive).length;
+      if (livingCount < 6) {
+        spawnBonusCritter();
+      }
+    }
+  }
 
-window.addEventListener('click', (e) => {
-  if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
-  if (renderer.xr.isPresenting) return;
-  handleShot();
-});
+  // 3. Update Animals
+  const obstacles = forest ? forest.getObstacles() : [];
+  for (let i = animals.length - 1; i >= 0; i--) {
+    const animal = animals[i];
+    animal.update(dt, animals, obstacles);
 
-// --- Window Resize ---
+    if (!animal.isAlive) {
+      animal.destroy(scene);
+      animals.splice(i, 1);
+    }
+  }
+
+  // Check Bear Counter Breach
+  if (network.isHost && gameState === 'BOSS_1' && activeBoss && activeBoss.isAlive) {
+    if (activeBoss.hasReachedCounter) {
+      gameState = 'GAME_OVER';
+      sound.playPenaltyBuzzer();
+      sound.playBearAttack();
+
+      scoreboard.setTargetVisible(true, 'RETRY', 2.0);
+      scoreboard.setData({
+        round: 'MAULED!',
+        scores: playerScores,
+        allPops: playerPops,
+        score: playerScores[network.playerId] || 0,
+        pops: playerPops[network.playerId] || 0,
+        timeLeft: 0,
+        statusText: 'MAULED BY THE GRIZZLY! GAME OVER!',
+        statusColor: '#ef4444',
+      });
+
+      network.broadcast({
+        type: 'state',
+        gameState,
+        roundTimer: 0,
+        scores: playerScores,
+        pops: playerPops,
+        statusText: 'MAULED BY THE GRIZZLY! GAME OVER!',
+        statusColor: '#ef4444',
+        roundHeader: 'MAULED!',
+      });
+    }
+  }
+
+  // 4. Update Pistol, Particles, Scoreboard, Counter
+  if (pistol) {
+    pistol.update(dt, animals, scoreboard ? scoreboard.targetHitbox : null);
+  }
+  if (particles) {
+    particles.update(dt, camera);
+  }
+  if (scoreboard) {
+    scoreboard.setData({
+      scores: playerScores,
+      allPops: playerPops,
+      score: playerScores[network.playerId] || 0,
+      pops: playerPops[network.playerId] || 0,
+      timeLeft: roundTimer,
+    });
+    scoreboard.update(dt);
+  }
+  if (galleryCounter) {
+    galleryCounter.update(dt);
+  }
+
+  // 5. Remote Avatars Tick
+  remoteAvatars.forEach((avatar) => avatar.tick());
+
+  // 6. Network Sync Broadcast (Host -> Guests, 20Hz)
+  if (network.isMultiplayer) {
+    syncTimer += dt;
+    if (network.isHost && syncTimer >= 0.05) {
+      syncTimer = 0;
+      const entitySnapshots = animals.map((a) => ({
+        id: a.networkId,
+        kind: a.kind,
+        isBuck: a.isBuck,
+        isBonus: a.isBonus,
+        x: a.group.position.x,
+        y: a.group.position.y,
+        z: a.group.position.z,
+        heading: a.heading,
+        state: a.state,
+        hp: a.hp,
+        maxHp: a.maxHp,
+      }));
+
+      network.broadcast({
+        type: 'sync',
+        entities: entitySnapshots,
+      });
+
+      network.broadcast({
+        type: 'state',
+        gameState,
+        roundTimer,
+        scores: playerScores,
+        pops: playerPops,
+      });
+    }
+
+    // Send local Pose (30Hz)
+    poseTimer += dt;
+    if (poseTimer >= 0.033) {
+      poseTimer = 0;
+      const camWorldPos = new THREE.Vector3();
+      const camWorldQuat = new THREE.Quaternion();
+      camera.getWorldPosition(camWorldPos);
+      camera.getWorldQuaternion(camWorldQuat);
+
+      const pistolWorldPos = new THREE.Vector3();
+      const pistolWorldQuat = new THREE.Quaternion();
+      if (pistol) {
+        pistol.group.getWorldPosition(pistolWorldPos);
+        pistol.group.getWorldQuaternion(pistolWorldQuat);
+      }
+
+      network.broadcast({
+        type: 'pose',
+        playerId: network.playerId,
+        cameraPos: [camWorldPos.x, camWorldPos.y, camWorldPos.z],
+        cameraRot: [camWorldQuat.x, camWorldQuat.y, camWorldQuat.z, camWorldQuat.w],
+        pistolPos: [pistolWorldPos.x, pistolWorldPos.y, pistolWorldPos.z],
+        pistolRot: [pistolWorldQuat.x, pistolWorldQuat.y, pistolWorldQuat.z, pistolWorldQuat.w],
+      });
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Window Resize Handler
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// --- Main Render & Game Loop ---
-const clock = new THREE.Clock();
-
-renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1);
-  const elapsedTime = clock.getElapsedTime();
-
-  // 1. Timed Round State Machine (Host Authoritative)
-  const isHuntingRound =
-    gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3';
-  const isBossCombat =
-    gameState === 'BOSS_1' || gameState === 'BOSS_2' || gameState === 'BOSS_3' || gameState === 'BEAR_ATTACK';
-  const isBonusRound =
-    gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3';
-
-  if (network.isHost) {
-    if (isHuntingRound) {
-      roundTimer -= dt;
-      const currentSec = Math.ceil(roundTimer);
-
-      if (currentSec <= 10 && currentSec > 0 && currentSec !== lastTickSecond) {
-        sound.playTick();
-        lastTickSecond = currentSec;
-      }
-
-      if (roundTimer <= 0) {
-        roundTimer = 0;
-        if (gameState === 'ROUND_1') {
-          startBossAttack(1);
-        } else if (gameState === 'ROUND_2') {
-          startBossAttack(2);
-        } else if (gameState === 'ROUND_3') {
-          startBossAttack(3);
-        }
-      } else {
-        scoreboard.setData({ timeLeft: roundTimer });
-      }
-    } else if (isBossCombat) {
-      const currentBoss = activeBoss || activeBear;
-      if (currentBoss && currentBoss.hasReachedCounter) {
-        sound.playBossAttack(currentBoss.kind);
-        sound.playEliminatedBuzzer();
-        gameState = 'GAME_OVER';
-
-        let failText = 'MAULED BY THE BEAR!';
-        if (currentBoss.kind === 'gorilla') {
-          failText = 'SMASHED BY THE GORILLA!';
-        } else if (currentBoss.kind === 'yeti') {
-          failText = 'FROZEN BY THE YETI!';
-        }
-
-        scoreboard.setData({
-          round: 'GAME OVER',
-          timeLeft: 0,
-          statusText: failText,
-          statusColor: '#ef4444',
-        });
-        scoreboard.setTargetVisible(true, 'PLAY AGAIN');
-      }
-    } else if (isBonusRound) {
-      roundTimer -= dt;
-      const currentSec = Math.ceil(roundTimer);
-
-      if (currentSec <= 10 && currentSec > 0 && currentSec !== lastTickSecond) {
-        sound.playTick();
-        lastTickSecond = currentSec;
-      }
-
-      if (roundTimer <= 0) {
-        roundTimer = 0;
-        if (gameState === 'BONUS_1') {
-          gameState = 'INTERMISSION_1';
-          currentBiome = 'tropical';
-          forest.setBiome('tropical');
-          sound.setBiomeAmbience('tropical');
-          sound.playRoundComplete();
-          clearAllAnimals();
-          scoreboard.setData({
-            round: 'R1 COMPLETE',
-            timeLeft: 0,
-            statusText: 'ROUND 1 COMPLETE! SHOOT TARGET FOR ROUND 2: TROPICAL',
-            statusColor: '#4ade80',
-          });
-          scoreboard.setTargetVisible(true, 'ROUND 2: TROPICAL');
-        } else if (gameState === 'BONUS_2') {
-          gameState = 'INTERMISSION_2';
-          currentBiome = 'mountain';
-          forest.setBiome('mountain');
-          sound.setBiomeAmbience('mountain');
-          sound.playRoundComplete();
-          clearAllAnimals();
-          scoreboard.setData({
-            round: 'R2 COMPLETE',
-            timeLeft: 0,
-            statusText: 'ROUND 2 COMPLETE! SHOOT TARGET FOR ROUND 3: MOUNTAINS',
-            statusColor: '#4ade80',
-          });
-          scoreboard.setTargetVisible(true, 'ROUND 3: MOUNTAINS');
-        } else if (gameState === 'BONUS_3') {
-          gameState = 'MATCH_COMPLETE';
-          sound.playRoundComplete();
-          clearAllAnimals();
-
-          // Calculate Winner for 3-Player or High Score for Solo
-          let finalStatusText = '';
-          let finalStatusColor = '#4ade80';
-
-          if (network.isMultiplayer) {
-            let maxS = -99999;
-            let winners = [];
-            network.activePlayers.forEach((pid) => {
-              const s = playerScores[pid] || 0;
-              if (s > maxS) {
-                maxS = s;
-                winners = [pid];
-              } else if (s === maxS) {
-                winners.push(pid);
-              }
-            });
-
-            if (winners.length > 1) {
-              finalStatusText = `TIE GAME! ${maxS} PTS`;
-            } else {
-              const winnerId = winners[0];
-              const wCfg = PLAYER_CONFIGS[winnerId] || PLAYER_CONFIGS[1];
-              finalStatusText = `👑 ${wCfg.label} WINS! ${maxS} PTS`;
-              finalStatusColor = wCfg.colorCss;
-            }
-          } else {
-            const high = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
-            const p1Score = playerScores[1] || 0;
-            if (p1Score > high) {
-              localStorage.setItem('balloon_buck_high', p1Score.toString());
-            }
-            finalStatusText = `MATCH COMPLETE! FINAL SCORE: ${p1Score}`;
-          }
-
-          scoreboard.setData({
-            round: 'MATCH COMPLETE',
-            timeLeft: 0,
-            statusText: finalStatusText,
-            statusColor: finalStatusColor,
-            scores: playerScores,
-            allPops: playerPops,
-          });
-          scoreboard.setTargetVisible(true, 'PLAY AGAIN');
-        }
-      } else {
-        scoreboard.setData({ timeLeft: roundTimer });
-      }
-    }
-
-    // 2. Animal Population Spawning & Management (Host Only)
-    if (isHuntingRound || gameState === 'IDLE') {
-      deerSpawnTimer += dt;
-      const activeDeerCount = animals.filter(
-        (a) => a.isAlive && a.kind !== 'bear' && a.kind !== 'gorilla' && a.kind !== 'yeti'
-      ).length;
-      if (deerSpawnTimer > 1.2 && activeDeerCount < TARGET_DEER_COUNT) {
-        spawnDeer(true);
-        deerSpawnTimer = 0;
-      }
-    } else if (isBonusRound) {
-      bonusSpawnTimer += dt;
-      const activeCritterCount = animals.filter((a) => a.isAlive).length;
-      if (bonusSpawnTimer > 0.25 && activeCritterCount < TARGET_BONUS_CRITTERS) {
-        spawnBonusCritter();
-        bonusSpawnTimer = 0;
-      }
-    }
-
-    // Clean up popped animals on host
-    for (let i = animals.length - 1; i >= 0; i--) {
-      const a = animals[i];
-      if (!a.isAlive) {
-        a.destroy(scene);
-        animals.splice(i, 1);
-        // If bonus round critter expired or was removed, spawn replacement immediately
-        if (isBonusRound && animals.filter((x) => x.isAlive).length < TARGET_BONUS_CRITTERS) {
-          spawnBonusCritter();
-        }
-      }
-    }
-
-    // Update living animals with forest obstacles on host
-    const obstacles = forest.getObstacles();
-    for (let i = 0; i < animals.length; i++) {
-      animals[i].update(dt, animals, obstacles);
-    }
-
-    // Host broadcast snapshot ~20 Hz
-    snapshotTimer += dt;
-    if (snapshotTimer >= 0.05) {
-      snapshotTimer = 0;
-      broadcastHostSnapshot();
-    }
-  } else {
-    // Guest Animation & Interpolation Loop
-    guestEntities.forEach((a) => {
-      if (a.targetPos) {
-        a.group.position.lerp(a.targetPos, 0.4);
-        a.group.rotation.y = THREE.MathUtils.lerp(a.group.rotation.y, a.targetHeading, 0.4);
-      }
-      a.update(dt);
-    });
+// --- Boot Application ---
+async function boot() {
+  if (statusEl) {
+    statusEl.textContent = 'Loading Temperate Forest assets...';
   }
 
-  // Broadcast local pose ~15 Hz
-  poseTimer += dt;
-  if (poseTimer >= 0.066) {
-    poseTimer = 0;
-    broadcastLocalPose();
+  try {
+    await loadAllAssets();
+  } catch (err) {
+    console.warn('[Assets] Preload warning:', err);
   }
 
-  // 3. Update Remote Player Avatars
-  remoteAvatars.forEach((avatar) => avatar.update(dt));
+  // Build Scene Environment & Actors
+  forest = new BalloonForest(scene);
+  galleryCounter = new GalleryCounter(scene);
+  scoreboard = new Scoreboard(scene);
+  pistol = new CorkPistol(scene, camera);
+  particles = new ParticleManager(scene);
 
-  // 4. Update Visual Systems
-  forest.update(elapsedTime);
-  counter.update(elapsedTime);
-  scoreboard.update(dt);
-  particles.update(dt);
-  pistol.update(dt, animals, scoreboard.targetHitbox);
+  pistol.attachToDesktop();
+  setupXRControllers();
+  checkXRSupport();
 
-  // 5. Render Scene
-  renderer.render(scene, camera);
+  // Initialize Sound
+  sound.init();
+  sound.setBiomeAmbience('temperate');
+
+  // Spawn initial gallery wildlife strolling through the trees
+  for (let i = 0; i < 3; i++) {
+    spawnDeer(i === 0);
+  }
+
+  // Start Animation Loop
+  renderer.setAnimationLoop(animate);
+}
+
+boot().catch((err) => {
+  console.error('[Boot] Initialization error:', err);
 });

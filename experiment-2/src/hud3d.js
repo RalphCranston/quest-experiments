@@ -157,12 +157,9 @@ export class TabletopHud3D {
     this.root.add(this.buttonGroup);
 
     const btnDefs = [
-      { id: 'race_action', label: 'RESTART', x: -0.225, w: 0.086, color: '#22c55e' },
-      { id: 'toggle_mode', label: 'MODE: RACE', x: -0.132, w: 0.094, color: '#a855f7' },
-      { id: 'toggle_steer', label: 'STEER: TABLE', x: -0.032, w: 0.100, color: '#38bdf8' },
-      { id: 'toggle_place', label: 'MOVE TABLE', x: 0.072, w: 0.100, color: '#f59e0b' },
-      { id: 'scale_down', label: '- SIZE', x: 0.162, w: 0.072, color: '#f43f5e' },
-      { id: 'scale_up', label: '+ SIZE', x: 0.238, w: 0.072, color: '#10b981' },
+      { id: 'race_action', label: 'START GAME', x: -0.175, w: 0.155, color: '#22c55e' },
+      { id: 'toggle_mode', label: 'MODE: RACE', x: 0.0, w: 0.165, color: '#a855f7' },
+      { id: 'toggle_steer', label: 'STEER: TABLE', x: 0.175, w: 0.165, color: '#38bdf8' },
     ];
     for (const def of btnDefs) {
       const btn = this._makeButton(def);
@@ -253,7 +250,7 @@ export class TabletopHud3D {
       rankedKarts,
       steerMode,
       sideLabel,
-      placementMode,
+      isGrabbingTable = false,
       roomCode,
       isMultiplayer,
       fillWithAi = true,
@@ -263,7 +260,6 @@ export class TabletopHud3D {
 
     this.setButtonLabel('toggle_mode', gameMode === 'battle' ? 'MODE: BATTLE' : 'MODE: RACE');
     this.setButtonLabel('toggle_steer', steerMode === 'table' ? 'STEER: TABLE' : 'STEER: KART');
-    this.setButtonLabel('toggle_place', placementMode ? 'LOCK TABLE' : 'MOVE TABLE');
     this.setButtonLabel('race_action', racePhase === 'lobby' ? 'START GAME' : (racePhase === 'finished' ? 'PLAY AGAIN' : 'RESTART'));
 
     const rouletteIdx = localKart?.rouletteTimer > 0 ? Math.floor(localKart.rouletteTimer * 12) % 7 : -1;
@@ -288,7 +284,7 @@ export class TabletopHud3D {
       rouletteIdx,
       steerMode,
       sideLabel,
-      placementMode,
+      isGrabbingTable,
       roomCode,
       fillWithAi,
       maxHumanPlayers,
@@ -320,10 +316,16 @@ export class TabletopHud3D {
       58
     );
 
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = isGrabbingTable ? '#fbbf24' : '#38bdf8';
     ctx.font = '700 17px system-ui, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(isMultiplayer ? `RM ${roomCode}` : `${Math.round(mapScale * 100)}%`, 288, 58);
+    ctx.fillText(
+      isGrabbingTable
+        ? `GRAB ${Math.round(mapScale * 100)}%`
+        : (isMultiplayer ? `RM ${roomCode}` : `${Math.round(mapScale * 100)}%`),
+      288,
+      58
+    );
     ctx.textAlign = 'left';
 
     if (racePhase === 'lobby') {
@@ -432,9 +434,9 @@ export class TabletopHud3D {
       ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
       ctx.font = '900 68px system-ui, sans-serif';
       ctx.fillText('?', 457, 152);
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = isGrabbingTable ? '#fbbf24' : '#64748b';
       ctx.font = '700 17px system-ui, sans-serif';
-      ctx.fillText(placementMode ? 'GRAB TABLE TO MOVE' : 'HIT ? BOXES', 457, 224);
+      ctx.fillText(isGrabbingTable ? 'GRABBING MAP…' : 'HIT ? BOXES', 457, 224);
     }
 
     // --- Right Card: 1-6 Position Standings ---

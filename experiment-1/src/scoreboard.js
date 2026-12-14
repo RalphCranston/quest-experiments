@@ -47,12 +47,12 @@ export class Scoreboard {
     this._buildTarget();
 
     // State data
-    this.round = 'ROUND 1/3';
+    this.round = 'TEMPERATE FOREST';
     this.score = 0;
     this.pops = 0;
     this.highScore = parseInt(localStorage.getItem('balloon_buck_high') || '0', 10);
-    this.timeLeft = 40;
-    this.statusText = 'SHOOT TARGET TO START (ROUND 1/3)!';
+    this.timeLeft = 60;
+    this.statusText = 'SHOOT TARGET TO START HUNT!';
     this.statusColor = '#fbbf24';
 
     // Multiplayer State
@@ -309,7 +309,7 @@ export class Scoreboard {
     // Sub-header Row: ROUND / POPS or TIMER / HIGH SCORE
     ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
-    const roundLabel = typeof this.round === 'string' ? this.round : `ROUND: ${this.round}/3`;
+    const roundLabel = typeof this.round === 'string' ? this.round : 'TEMPERATE HUNT';
     const isBossAttack = roundLabel.includes('ATTACK');
     if (isBossAttack) {
       ctx.fillStyle = '#ef4444';
