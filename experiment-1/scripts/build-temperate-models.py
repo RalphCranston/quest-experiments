@@ -706,15 +706,269 @@ def build_rabbit():
     export_glb("rabbit.glb")
 
 
+# ---------------------------------------------------------------------------
+# 7. ADDITIONAL FOREST OBJECTS (Stump, Bush, Mushroom Cluster, Tall Grass)
+# ---------------------------------------------------------------------------
+def build_tree_stump():
+    clear_scene()
+    trunk_mat = make_mat("TrunkMat", (0.28, 0.20, 0.14), roughness=0.88, metallic=0.0)
+    top_mat = make_mat("StumpTopMat", (0.62, 0.48, 0.31), roughness=0.78, metallic=0.0)
+    moss_mat = make_mat("StumpMossMat", (0.19, 0.32, 0.16), roughness=0.86, metallic=0.0)
+
+    # Tapered bark side with 5-lobe root buttress flare & cylindrical UV unwrap
+    bm = bmesh.new()
+    segs = 15
+    rings = 6
+    verts_by_ring = []
+    height = 0.58
+    for r in range(rings):
+        t = r / (rings - 1)
+        z = t * height
+        # Top radius ~0.28, root buttresses flare to ~0.48 at bottom
+        root_flare = 0.18 * math.exp(-t * 4.5)
+        ring_verts = []
+        for s in range(segs):
+            ang = (s / segs) * math.pi * 2.0
+            lobe = 1.0 + 0.28 * math.exp(-t * 4.2) * max(0.0, math.sin(ang * 5.0 + 0.3))
+            bark_rib = 1.0 + 0.04 * math.sin(ang * 10.0 + t * 2.0)
+            rad = (0.30 - 0.02 * t + root_flare) * lobe * bark_rib
+            x = math.cos(ang) * rad
+            y = math.sin(ang) * rad
+            ring_verts.append(bm.verts.new((x, y, z)))
+        verts_by_ring.append(ring_verts)
+
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    for r in range(rings - 1):
+        for s in range(segs):
+            s_next = (s + 1) % segs
+            v1 = verts_by_ring[r][s]
+            v2 = verts_by_ring[r][s_next]
+            v3 = verts_by_ring[r + 1][s_next]
+            v4 = verts_by_ring[r + 1][s]
+            f = bm.faces.new((v1, v2, v3, v4))
+            u0 = (s / segs) * 2.0
+            u1 = ((s + 1) / segs) * 2.0
+            v0 = (r / (rings - 1)) * 1.5
+            v1_uv = ((r + 1) / (rings - 1)) * 1.5
+            for loop, uv in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1_uv), (u0, v1_uv)]):
+                loop[uv_layer].uv = uv
+
+    bark_mesh = bpy.data.meshes.new("StumpBark")
+    bm.to_mesh(bark_mesh)
+    bm.free()
+    bark_obj = bpy.data.objects.new("StumpBark", bark_mesh)
+    bpy.context.collection.objects.link(bark_obj)
+    bark_obj.data.materials.append(trunk_mat)
+    set_smooth(bark_obj)
+
+    # Slightly uneven saw-cut heartwood top cap
+    bm_top = bmesh.new()
+    top_ring = []
+    outer_ring = []
+    for s in range(segs):
+        ang = (s / segs) * math.pi * 2.0
+        bark_rib = 1.0 + 0.04 * math.sin(ang * 10.0 + 2.0)
+        rad_out = 0.28 * bark_rib
+        rad_in = 0.24 * bark_rib
+        z_cut = height + 0.015 * math.sin(ang * 2.0)
+        outer_ring.append(bm_top.verts.new((math.cos(ang) * rad_out, math.sin(ang) * rad_out, z_cut)))
+        top_ring.append(bm_top.verts.new((math.cos(ang) * rad_in, math.sin(ang) * rad_in, z_cut + 0.014)))
+    center_v = bm_top.verts.new((0.0, 0.0, height + 0.018))
+    for s in range(segs):
+        sn = (s + 1) % segs
+        bm_top.faces.new((outer_ring[s], outer_ring[sn], top_ring[sn], top_ring[s]))
+        bm_top.faces.new((top_ring[s], top_ring[sn], center_v))
+    top_mesh = bpy.data.meshes.new("StumpTop")
+    bm_top.to_mesh(top_mesh)
+    bm_top.free()
+    top_obj = bpy.data.objects.new("StumpTop", top_mesh)
+    bpy.context.collection.objects.link(top_obj)
+    top_obj.data.materials.append(top_mat)
+    set_smooth(top_obj)
+
+    # Mossy patch hugging one side of root flare
+    moss_parts = [
+        add_sphere("StumpMoss1", (0.29, 0.14, 0.10), (0.16, 0.14, 0.09), moss_mat, 8, 5),
+        add_sphere("StumpMoss2", (0.23, 0.24, 0.07), (0.12, 0.11, 0.07), moss_mat, 8, 5),
+    ]
+    join_and_clean(moss_parts, "StumpMoss")
+
+    export_glb("tree_stump.glb")
+
+
+def build_forest_bush():
+    clear_scene()
+    dark_mat = make_mat("BushDarkMat", (0.12, 0.24, 0.13), roughness=0.80)
+    leaf_mat = make_mat("BushLeafMat", (0.19, 0.34, 0.17), roughness=0.76)
+    stem_mat = make_mat("TrunkMat", (0.28, 0.20, 0.14), roughness=0.88)
+
+    # Woody base stems merged into 1 mesh
+    stems = [
+        add_balloon_capsule("Stem1", (0, 0, 0.0), (-0.18, -0.10, 0.42), 0.035, 0.018, 6, 4, stem_mat, pinch_ends=False),
+        add_balloon_capsule("Stem2", (0, 0, 0.0), (0.20, 0.08, 0.45), 0.035, 0.018, 6, 4, stem_mat, pinch_ends=False),
+        add_balloon_capsule("Stem3", (0, 0, 0.0), (0.04, -0.20, 0.38), 0.032, 0.016, 6, 4, stem_mat, pinch_ends=False),
+    ]
+    join_and_clean(stems, "BushStems")
+
+    def make_cluster(name, specs, mat):
+        bm = bmesh.new()
+        for cx, cy, cz, rx, ry, rz, phase in specs:
+            sub = bmesh.new()
+            bmesh.ops.create_icosphere(sub, subdivisions=1, radius=1.0)
+            vmap = {}
+            for v in sub.verts:
+                disp = 1.0 + 0.18 * math.sin(v.co.x * 4.5 + phase) + 0.14 * math.cos(v.co.y * 5.0 - v.co.z * 3.5)
+                px = cx + v.co.x * rx * disp
+                py = cy + v.co.y * ry * disp
+                pz = max(0.05, cz + v.co.z * rz * disp)
+                vmap[v.index] = bm.verts.new((px, py, pz))
+            for f in sub.faces:
+                bm.faces.new([vmap[v.index] for v in f.verts])
+            sub.free()
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.data.materials.append(mat)
+        set_smooth(obj)
+        return obj
+
+    dark_specs = [
+        (0.0, 0.0, 0.38, 0.44, 0.40, 0.34, 0.2),
+        (-0.36, 0.14, 0.32, 0.32, 0.30, 0.28, 1.3),
+        (0.36, -0.14, 0.30, 0.32, 0.30, 0.26, 2.4),
+        (0.10, 0.34, 0.34, 0.30, 0.28, 0.28, 3.5),
+    ]
+    leaf_specs = [
+        (-0.22, -0.26, 0.48, 0.30, 0.28, 0.26, 0.7),
+        (0.24, 0.22, 0.54, 0.32, 0.28, 0.28, 1.9),
+        (0.0, -0.02, 0.72, 0.34, 0.32, 0.30, 2.8),
+        (-0.32, 0.02, 0.56, 0.26, 0.25, 0.24, 4.1),
+    ]
+    make_cluster("BushDark", dark_specs, dark_mat)
+    make_cluster("BushLeaf", leaf_specs, leaf_mat)
+
+    export_glb("forest_bush.glb")
+
+
+def build_mushroom_cluster():
+    clear_scene()
+    stem_mat = make_mat("StemMat", (0.84, 0.78, 0.66), roughness=0.65)
+    cap_mat = make_mat("CapMat", (0.62, 0.28, 0.14), roughness=0.52)
+
+    mushrooms = [
+        ((0.0, 0.0, 0.0), 0.27, 0.026, 0.115, (0.06, -0.04, 0.0)),
+        ((-0.11, 0.07, 0.0), 0.20, 0.020, 0.085, (-0.12, 0.10, 0.0)),
+        ((0.10, 0.05, 0.0), 0.16, 0.017, 0.072, (0.14, 0.08, 0.0)),
+        ((0.03, -0.10, 0.0), 0.14, 0.015, 0.062, (-0.08, -0.14, 0.0)),
+    ]
+
+    stem_objs = []
+    cap_objs = []
+    for idx, (base, h, sr, cr, lean) in enumerate(mushrooms):
+        bx, by, bz = base
+        tx = bx + lean[0] * 0.35
+        ty = by + lean[1] * 0.35
+        tz = bz + h
+        stem_objs.append(
+            add_balloon_capsule(f"MStem_{idx}", (bx, by, bz), (tx, ty, tz), sr * 1.15, sr * 0.85, 7, 4, stem_mat, pinch_ends=False)
+        )
+
+        # Organic domed cap
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=5, radius=1.0)
+        for v in bm.verts:
+            v.co.x *= cr
+            v.co.y *= cr
+            if v.co.z < 0:
+                v.co.z *= cr * 0.18
+            else:
+                v.co.z *= cr * 0.62
+        mesh = bpy.data.meshes.new(f"MCapMesh_{idx}")
+        bm.to_mesh(mesh)
+        bm.free()
+        cap = bpy.data.objects.new(f"MCap_{idx}", mesh)
+        cap.location = (tx, ty, tz)
+        cap.rotation_euler = (-lean[1] * 1.2, lean[0] * 1.2, 0.0)
+        bpy.context.collection.objects.link(cap)
+        cap.data.materials.append(cap_mat)
+        set_smooth(cap)
+        cap_objs.append(cap)
+
+    join_and_clean(stem_objs, "MushroomStems")
+    join_and_clean(cap_objs, "MushroomCaps")
+    export_glb("mushroom_cluster.glb")
+
+
+def build_tall_grass():
+    clear_scene()
+    grass_mat = make_mat("GrassMat", (0.22, 0.36, 0.17), roughness=0.72)
+    flower_mat = make_mat("FlowerMat", (0.88, 0.84, 0.62), roughness=0.55)
+
+    bm = bmesh.new()
+    blade_count = 12
+    flower_tips = []
+    for i in range(blade_count):
+        ang = (i / blade_count) * math.pi * 2.0 + (i % 3) * 0.22
+        r0 = 0.03 + (i % 4) * 0.025
+        bx = math.cos(ang) * r0
+        by = math.sin(ang) * r0
+        h = 0.30 + (i % 4) * 0.045
+        arch = 0.12 + (i % 3) * 0.05
+        segs = 4
+        ring_pairs = []
+        for s in range(segs):
+            t = s / (segs - 1)
+            reach = t * t * arch
+            z = t * h
+            w = 0.026 * (1.0 - 0.82 * t)
+            cx = bx + math.cos(ang) * reach
+            cy = by + math.sin(ang) * reach
+            px = -math.sin(ang) * w
+            py = math.cos(ang) * w
+            ring_pairs.append((
+                bm.verts.new((cx - px, cy - py, z)),
+                bm.verts.new((cx + px, cy + py, z)),
+            ))
+        for s in range(segs - 1):
+            aL, aR = ring_pairs[s]
+            bL, bR = ring_pairs[s + 1]
+            bm.faces.new((aL, aR, bR, bL))
+        if i in (1, 5, 9):
+            fx = bx + math.cos(ang) * arch
+            fy = by + math.sin(ang) * arch
+            flower_tips.append((fx, fy, h))
+
+    g_mesh = bpy.data.meshes.new("TallGrassBlades")
+    bm.to_mesh(g_mesh)
+    bm.free()
+    g_obj = bpy.data.objects.new("TallGrassBlades", g_mesh)
+    bpy.context.collection.objects.link(g_obj)
+    g_obj.data.materials.append(grass_mat)
+    set_smooth(g_obj)
+
+    flower_objs = [
+        add_sphere(f"Wildflower_{idx}", pos, (0.024, 0.024, 0.020), flower_mat, 6, 4)
+        for idx, pos in enumerate(flower_tips)
+    ]
+    join_and_clean(flower_objs, "Wildflowers")
+    export_glb("tall_grass.glb")
+
+
 if __name__ == "__main__":
     build_pistol()
     build_pine_tree()
     build_moss_boulder()
     build_fallen_log()
     build_fern()
+    build_tree_stump()
+    build_forest_bush()
+    build_mushroom_cluster()
+    build_tall_grass()
     build_deer(is_buck=True)
     build_deer(is_buck=False)
     build_bear()
     build_squirrel()
     build_rabbit()
-    print("All 10 Temperate Rain Forest .glb models generated!")
+    print("All 14 Temperate Rain Forest .glb models generated!")

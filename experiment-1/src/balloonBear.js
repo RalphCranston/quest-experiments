@@ -3,6 +3,27 @@ import { sound } from './audio.js';
 import { cloneModel } from './assets.js';
 import { getGroundHeight } from './balloonForest.js';
 
+// Shared GPU geometries & materials (zero per-spawn allocation/leak)
+const SHARED_BEAR_SHADOW_GEOM = new THREE.CircleGeometry(0.55, 12);
+SHARED_BEAR_SHADOW_GEOM.rotateX(-Math.PI / 2);
+const SHARED_BEAR_SHADOW_MAT = new THREE.MeshBasicMaterial({
+  color: 0x000000,
+  transparent: true,
+  opacity: 0.38,
+  depthWrite: false,
+});
+const SHARED_BEAR_HIT_MAT = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+  colorWrite: false,
+});
+const SHARED_BEAR_HEART_GEOM = new THREE.SphereGeometry(0.26, 6, 6);
+const SHARED_BEAR_HEAD_GEOM = new THREE.SphereGeometry(0.32, 6, 6);
+const SHARED_BEAR_BODY_GEOM = new THREE.CapsuleGeometry(0.42, 0.75, 4, 6);
+SHARED_BEAR_BODY_GEOM.rotateX(Math.PI / 2);
+const SHARED_BEAR_FLANK_GEOM = new THREE.SphereGeometry(0.44, 6, 6);
+
 /**
  * BalloonBear: Boss Grizzly Bear Attack
  * - Uses Blender-sculpted bear.glb with articulated node hierarchy
@@ -43,16 +64,8 @@ export class BalloonBear {
     this.group.position.copy(position);
     this.group.position.y = getGroundHeight(position.x, position.z);
 
-    // Flat blob shadow (fast CircleGeometry, zero MeshPhysicalMaterial invariant)
-    const shadowGeom = new THREE.CircleGeometry(0.55, 12);
-    shadowGeom.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x000000,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-    });
-    this.blobShadow = new THREE.Mesh(shadowGeom, shadowMat);
+    // Flat blob shadow (shared CircleGeometry, zero MeshPhysicalMaterial invariant)
+    this.blobShadow = new THREE.Mesh(SHARED_BEAR_SHADOW_GEOM, SHARED_BEAR_SHADOW_MAT);
     this.blobShadow.position.set(0, 0.02, 0);
     this.group.add(this.blobShadow);
 
@@ -76,6 +89,12 @@ export class BalloonBear {
 
       this.eyeL = cloned.getObjectByName('EyeL');
       this.eyeR = cloned.getObjectByName('EyeR');
+      if (this.eyeL && this.eyeL.material) {
+        this.eyeL.material = this.eyeL.material.clone();
+      }
+      if (this.eyeR && this.eyeR.material) {
+        this.eyeR.material = this.eyeR.material.clone();
+      }
 
       this.legLF = cloned.getObjectByName('LegLF');
       this.kneeLF = cloned.getObjectByName('KneeLF');
@@ -115,38 +134,25 @@ export class BalloonBear {
 
   _buildHitboxes() {
     // 1. Vital Heart Hitbox (front brisket / chest)
-    const heartMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 6, 6),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
+    const heartMesh = new THREE.Mesh(SHARED_BEAR_HEART_GEOM, SHARED_BEAR_HIT_MAT);
     heartMesh.position.set(0, 0.92, 0.32);
     this.group.add(heartMesh);
     this.hitboxes.push({ mesh: heartMesh, radius: 0.26, part: 'heart', animal: this });
 
     // 2. Vital Head Hitbox
-    const headHitMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 6, 6),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
+    const headHitMesh = new THREE.Mesh(SHARED_BEAR_HEAD_GEOM, SHARED_BEAR_HIT_MAT);
     headHitMesh.position.set(0, 1.22, 0.72);
     this.group.add(headHitMesh);
     this.hitboxes.push({ mesh: headHitMesh, radius: 0.32, part: 'head', animal: this });
 
     // 3. Body Hitboxes (upper shoulders & mid-belly)
-    const bodyHitMesh = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.42, 0.75, 4, 6),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
-    bodyHitMesh.rotation.x = Math.PI / 2;
+    const bodyHitMesh = new THREE.Mesh(SHARED_BEAR_BODY_GEOM, SHARED_BEAR_HIT_MAT);
     bodyHitMesh.position.set(0, 0.95, 0.0);
     this.group.add(bodyHitMesh);
     this.hitboxes.push({ mesh: bodyHitMesh, radius: 0.48, part: 'body', animal: this });
 
     // 4. Rear flank hitbox
-    const flankHitMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.44, 6, 6),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
+    const flankHitMesh = new THREE.Mesh(SHARED_BEAR_FLANK_GEOM, SHARED_BEAR_HIT_MAT);
     flankHitMesh.position.set(0, 0.92, -0.42);
     this.group.add(flankHitMesh);
     this.hitboxes.push({ mesh: flankHitMesh, radius: 0.44, part: 'body', animal: this });
@@ -157,12 +163,14 @@ export class BalloonBear {
     this.hpBarGroup.position.set(0, 1.85, 0.25);
     this.group.add(this.hpBarGroup);
 
-    const bgMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-    const bgMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.09), bgMat);
+    this.bgMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+    this.bgGeom = new THREE.PlaneGeometry(0.84, 0.09);
+    const bgMesh = new THREE.Mesh(this.bgGeom, this.bgMat);
     this.hpBarGroup.add(bgMesh);
 
-    this.fillMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    this.fillMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.065), this.fillMat);
+    this.fillMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+    this.fillGeom = new THREE.PlaneGeometry(0.8, 0.065);
+    this.fillMesh = new THREE.Mesh(this.fillGeom, this.fillMat);
     this.fillMesh.position.z = 0.005;
     this.hpBarGroup.add(this.fillMesh);
   }
@@ -218,12 +226,15 @@ export class BalloonBear {
       }
     }
 
+    const hitPos = this.group.position.clone();
+    hitPos.y += 1.0;
+
     if (this.hp <= 0) {
       this.isAlive = false;
       return {
         points: 500,
         bonusText: isVital ? 'VITAL GRIZZLY HEAD/HEART KILL! +500' : 'GRIZZLY DEFEATED! +500',
-        position: this.group.position.clone(),
+        position: hitPos,
         color: 0xef4444,
         isKilled: true,
         isFatal: true,
@@ -237,7 +248,7 @@ export class BalloonBear {
       bonusText: isVital
         ? `VITAL BEAR SHOT! (HP ${Math.ceil(this.hp)}/${this.maxHp})`
         : `BEAR HIT! (HP ${Math.ceil(this.hp)}/${this.maxHp})`,
-      position: this.group.position.clone(),
+      position: hitPos,
       color: isVital ? 0xef4444 : 0xf97316,
       isKilled: false,
       isFatal: false,
@@ -307,6 +318,12 @@ export class BalloonBear {
 
   destroy(scene) {
     scene.remove(this.group);
+    if (this.eyeL && this.eyeL.material) this.eyeL.material.dispose();
+    if (this.eyeR && this.eyeR.material) this.eyeR.material.dispose();
+    if (this.bgGeom) this.bgGeom.dispose();
+    if (this.bgMat) this.bgMat.dispose();
+    if (this.fillGeom) this.fillGeom.dispose();
+    if (this.fillMat) this.fillMat.dispose();
   }
 }
 

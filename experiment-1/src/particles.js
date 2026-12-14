@@ -65,6 +65,10 @@ export class ParticleManager {
     ];
 
     for (let i = 0; i < count; i++) {
+      if (this.particles.length >= 180) {
+        const oldest = this.particles.shift();
+        this.scene.remove(oldest.mesh);
+      }
       const hex = paletteHexes[i % paletteHexes.length];
       const mat = this.getConfettiMaterial(hex);
 
@@ -124,6 +128,10 @@ export class ParticleManager {
     const mat = this.getConfettiMaterial(colHex);
 
     for (let i = 0; i < count; i++) {
+      if (this.particles.length >= 180) {
+        const oldest = this.particles.shift();
+        this.scene.remove(oldest.mesh);
+      }
       const mesh = new THREE.Mesh(this.puffGeom, mat);
       mesh.position.copy(position);
 
@@ -170,6 +178,7 @@ export class ParticleManager {
 
   // Floating 3D score popup (+100, +150 BONUS!, etc.)
   spawnScorePopup(position, text, colorStr = '#fbbf24') {
+    if (typeof document === 'undefined') return;
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 128;

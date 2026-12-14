@@ -30,11 +30,19 @@ export class CorkPistol {
     this.recoilDuration = 0.11;
     this.isRecoiling = false;
 
-    // Tracers pool
+    // Tracers pool & shared resources (zero per-frame alloc)
     this.tracers = [];
+    this.sharedTracerGeom = new THREE.CapsuleGeometry(0.012, 0.08, 6, 8);
+    this.sharedTracerGeom.rotateX(Math.PI / 2);
+    this.tracerMaterialPool = new Map();
 
-    // Raycaster
+    // Raycaster & pre-allocated scratch math objects
     this.raycaster = new THREE.Raycaster();
+    this._tmpMuzzle = new THREE.Vector3();
+    this._tmpForward = new THREE.Vector3(0, 0, -1);
+    this._tmpQuat = new THREE.Quaternion();
+    this._tmpHitFallback = new THREE.Vector3();
+    this._tmpRayOut = { origin: this._tmpMuzzle, direction: this._tmpForward };
 
     // Muzzle tip origin in local space
     this.muzzleOffset = new THREE.Vector3(0, 0.024, -0.125);
@@ -164,14 +172,18 @@ export class CorkPistol {
     }
   }
 
-  attachToController(controller) {
+  attachToController(controller, handedness = 'right') {
     this.mode = 'xr';
     this.controller = controller;
+    this.handedness = handedness;
     controller.add(this.group);
 
-    // Ergonomic Quest 3 wrist alignment
+    // Ergonomic Quest 3 wrist alignment (symmetric for left and right grips)
+    this.group.rotation.order = 'XYZ';
     this.group.position.set(0, -0.015, -0.03);
     this.group.rotation.set(-0.35, 0, 0);
+    controller.updateMatrixWorld(true);
+    this.group.updateMatrixWorld(true);
   }
 
   attachToDesktop() {
@@ -179,7 +191,8 @@ export class CorkPistol {
     this.controller = null;
     this.camera.add(this.group);
 
-    // Clean desktop bottom-right pistol stance
+    // Clean desktop bottom-right pistol stance (YXZ order gives skew-free yaw+pitch aiming)
+    this.group.rotation.order = 'YXZ';
     this.group.position.set(0.18, -0.16, -0.38);
     this.group.rotation.set(0.04, -0.04, 0);
   }
@@ -195,12 +208,15 @@ export class CorkPistol {
       this.camera.worldToLocal(localAim);
 
       const dx = localAim.x - this.group.position.x;
-      const dy = localAim.y - this.group.position.y;
+      const dy = localAim.y - (this.group.position.y + this.muzzleOffset.y);
       const dz = localAim.z - this.group.position.z;
+      const fwdDist = Math.max(0.05, -dz);
+      const horizDist = Math.max(0.05, Math.hypot(dx, fwdDist));
 
-      const targetYaw = -Math.atan2(dx, -dz);
-      const targetPitch = Math.atan2(dy, -dz);
+      const targetYaw = -Math.atan2(dx, fwdDist);
+      const targetPitch = Math.atan2(dy, horizDist);
 
+      this.group.rotation.order = 'YXZ';
       this.group.rotation.y = THREE.MathUtils.lerp(this.group.rotation.y, targetYaw, 0.32);
       this.group.rotation.x = THREE.MathUtils.lerp(this.group.rotation.x, targetPitch, 0.32);
     }
@@ -208,15 +224,13 @@ export class CorkPistol {
 
   getMuzzleRay() {
     this.modelGroup.updateWorldMatrix(true, false);
-    const muzzleWorld = new THREE.Vector3();
-    this.modelGroup.localToWorld(muzzleWorld.copy(this.muzzleOffset));
+    this._tmpMuzzle.copy(this.muzzleOffset);
+    this.modelGroup.localToWorld(this._tmpMuzzle);
 
-    const forwardLocal = new THREE.Vector3(0, 0, -1);
-    const forwardWorld = forwardLocal
-      .applyQuaternion(this.modelGroup.getWorldQuaternion(new THREE.Quaternion()))
-      .normalize();
+    this.modelGroup.getWorldQuaternion(this._tmpQuat);
+    this._tmpForward.set(0, 0, -1).applyQuaternion(this._tmpQuat).normalize();
 
-    return { origin: muzzleWorld, direction: forwardWorld };
+    return this._tmpRayOut;
   }
 
   fire(animals = [], startTargetHitbox = null) {
@@ -230,7 +244,10 @@ export class CorkPistol {
     }
 
     const { origin, direction } = this.getMuzzleRay();
-    this.raycaster.set(origin, direction);
+    const rayOrigin = origin.clone();
+    const rayDir = direction.clone();
+
+    this.raycaster.set(rayOrigin, rayDir);
     this.raycaster.near = 0.1;
     this.raycaster.far = 28.0;
 
@@ -238,12 +255,14 @@ export class CorkPistol {
     const meshToData = new Map();
 
     if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
+      startTargetHitbox.mesh.updateMatrixWorld(true);
       candidateMeshes.push(startTargetHitbox.mesh);
       meshToData.set(startTargetHitbox.mesh, startTargetHitbox);
     }
 
     animals.forEach((animal) => {
       if (!animal.isAlive) return;
+      animal.group.updateMatrixWorld(true);
       animal.hitboxes.forEach((hb) => {
         candidateMeshes.push(hb.mesh);
         meshToData.set(hb.mesh, hb);
@@ -253,37 +272,56 @@ export class CorkPistol {
     const intersects = this.raycaster.intersectObjects(candidateMeshes, false);
 
     let hitResult = null;
-    let hitPoint = origin.clone().addScaledVector(direction, 18.0);
+    let hitPoint = this._tmpHitFallback.copy(rayOrigin).addScaledVector(rayDir, 18.0).clone();
 
     if (intersects.length > 0) {
-      const firstHit = intersects[0];
-      hitPoint = firstHit.point;
-      const data = meshToData.get(firstHit.object);
+      let chosenHit = intersects[0];
+      let chosenData = meshToData.get(chosenHit.object);
 
-      if (data) {
-        if (data.part === 'start_target') {
+      // Promote outer torso 'body' hit to inner 'heart'/'head' vital on the same animal if within 0.45m
+      if (chosenData && chosenData.animal && chosenData.part === 'body') {
+        for (let i = 1; i < intersects.length; i++) {
+          const nextHit = intersects[i];
+          if (nextHit.distance - chosenHit.distance > 0.45) break;
+          const nextData = meshToData.get(nextHit.object);
+          if (
+            nextData &&
+            nextData.animal === chosenData.animal &&
+            (nextData.part === 'heart' || nextData.part === 'head')
+          ) {
+            chosenHit = nextHit;
+            chosenData = nextData;
+            break;
+          }
+        }
+      }
+
+      hitPoint = chosenHit.point;
+
+      if (chosenData) {
+        if (chosenData.part === 'start_target') {
           hitResult = {
             type: 'start_target',
             point: hitPoint,
-            target: data.target,
+            target: chosenData.target,
           };
-        } else if (data.animal && data.animal.isAlive) {
+        } else if (chosenData.animal && chosenData.animal.isAlive) {
           hitResult = {
             type: 'animal',
             point: hitPoint,
-            part: data.part,
-            animal: data.animal,
+            part: chosenData.part,
+            animal: chosenData.animal,
           };
         }
       }
     }
 
-    this._spawnTracer(origin, hitPoint);
+    this._spawnTracer(rayOrigin, hitPoint);
 
     // Notify nearby living animals of the gunshot
     animals.forEach((a) => {
       if (a.isAlive && a.onShotFired) {
-        a.onShotFired(origin, Boolean(hitResult && hitResult.type === 'animal'));
+        a.onShotFired(rayOrigin, Boolean(hitResult && hitResult.type === 'animal'));
       }
     });
 
@@ -294,12 +332,18 @@ export class CorkPistol {
     this._spawnTracer(start, end, colorHex);
   }
 
-  _spawnTracer(start, end, colorHex = 0xfef08a) {
-    const tracerMat = new THREE.MeshBasicMaterial({ color: colorHex });
-    const tracerGeom = new THREE.CapsuleGeometry(0.012, 0.08, 6, 8);
-    tracerGeom.rotateX(Math.PI / 2);
+  _getTracerMaterial(colorHex) {
+    let mat = this.tracerMaterialPool.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this.tracerMaterialPool.set(colorHex, mat);
+    }
+    return mat;
+  }
 
-    const mesh = new THREE.Mesh(tracerGeom, tracerMat);
+  _spawnTracer(start, end, colorHex = 0xfef08a) {
+    const tracerMat = this._getTracerMaterial(colorHex);
+    const mesh = new THREE.Mesh(this.sharedTracerGeom, tracerMat);
     mesh.position.copy(start);
     mesh.lookAt(end);
     this.scene.add(mesh);
@@ -357,8 +401,6 @@ export class CorkPistol {
 
       if (p >= 1.0) {
         this.scene.remove(tr.mesh);
-        tr.mesh.geometry.dispose();
-        tr.mesh.material.dispose();
         this.tracers.splice(i, 1);
       } else {
         tr.mesh.position.lerpVectors(tr.start, tr.end, p);
@@ -373,10 +415,12 @@ export class CorkPistol {
 
     const candidateMeshes = [];
     if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
+      startTargetHitbox.mesh.updateMatrixWorld(true);
       candidateMeshes.push(startTargetHitbox.mesh);
     }
     animals.forEach((a) => {
       if (a.isAlive) {
+        a.group.updateMatrixWorld(true);
         a.hitboxes.forEach((hb) => candidateMeshes.push(hb.mesh));
       }
     });

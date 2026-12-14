@@ -148,19 +148,25 @@ export class Scoreboard {
     labelMesh.position.set(0, -0.25, 0.02);
     this.targetGroup.add(labelMesh);
 
-    // Hitbox for raycasting (generous 0.34m radius for crisp Quest 3 upper-target hits)
+    // Hitbox for raycasting (generous 0.38m radius for crisp Quest 3 upper-target hits)
     const hitSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(0.34, 8, 8),
-      new THREE.MeshBasicMaterial({ visible: false })
+      new THREE.SphereGeometry(0.38, 8, 8),
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        colorWrite: false,
+      })
     );
     this.targetGroup.add(hitSphere);
     this.targetHitbox = {
       mesh: hitSphere,
-      radius: 0.34,
+      radius: 0.38,
       part: 'start_target',
       target: this,
     };
 
+    this.targetLabel = 'START';
     this.updateTargetLabel('START');
   }
 
@@ -232,20 +238,42 @@ export class Scoreboard {
       changed = true;
     }
     if (activePlayers !== undefined) {
-      this.activePlayers = [...activePlayers];
-      changed = true;
+      const sameLength = activePlayers.length === this.activePlayers.length;
+      const sameItems = sameLength && activePlayers.every((pid, idx) => pid === this.activePlayers[idx]);
+      if (!sameItems) {
+        this.activePlayers = [...activePlayers];
+        changed = true;
+      }
     }
     if (roomCode !== undefined && roomCode !== this.roomCode) {
       this.roomCode = roomCode;
       changed = true;
     }
     if (scores !== undefined) {
-      this.playerScores = { ...this.playerScores, ...scores };
-      changed = true;
+      let scoresDiffer = false;
+      for (const pid of [1, 2, 3]) {
+        if ((scores[pid] ?? 0) !== (this.playerScores[pid] ?? 0)) {
+          scoresDiffer = true;
+          break;
+        }
+      }
+      if (scoresDiffer) {
+        this.playerScores = { ...this.playerScores, ...scores };
+        changed = true;
+      }
     }
     if (allPops !== undefined) {
-      this.playerPops = { ...this.playerPops, ...allPops };
-      changed = true;
+      let popsDiffer = false;
+      for (const pid of [1, 2, 3]) {
+        if ((allPops[pid] ?? 0) !== (this.playerPops[pid] ?? 0)) {
+          popsDiffer = true;
+          break;
+        }
+      }
+      if (popsDiffer) {
+        this.playerPops = { ...this.playerPops, ...allPops };
+        changed = true;
+      }
     }
 
     if (round !== undefined && round !== this.round) {

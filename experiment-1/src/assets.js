@@ -10,6 +10,10 @@ const GLB_NAMES = [
   'moss_boulder',
   'fallen_log',
   'fern',
+  'tree_stump',
+  'forest_bush',
+  'mushroom_cluster',
+  'tall_grass',
   'buck',
   'doe',
   'bear',
@@ -25,7 +29,16 @@ const TEXTURE_DEFS = [
 
 function convertMaterials(name, root, loadedTextures) {
   const isAnimal = ['buck', 'doe', 'bear', 'squirrel', 'rabbit'].includes(name);
-  const isProp = ['pine_tree', 'moss_boulder', 'fallen_log', 'fern'].includes(name);
+  const isProp = [
+    'pine_tree',
+    'moss_boulder',
+    'fallen_log',
+    'fern',
+    'tree_stump',
+    'forest_bush',
+    'mushroom_cluster',
+    'tall_grass',
+  ].includes(name);
   const isPistol = name === 'pistol';
 
   root.traverse((child) => {
@@ -45,12 +58,20 @@ function convertMaterials(name, root, loadedTextures) {
 
         if (isProp) {
           // Matte natural forest look
-          const isTrunk = orig.name === 'TrunkMat' || child.name === 'PineTrunk';
+          const matName = orig.name || '';
+          const childName = child.name || '';
+          const isTrunk =
+            matName === 'TrunkMat' ||
+            matName === 'LogBarkMat' ||
+            childName === 'PineTrunk' ||
+            childName === 'StumpBark';
+          const isFoliageCard = matName === 'FernMat' || matName === 'GrassMat';
           const barkTex = loadedTextures.get('tree_bark');
           return new THREE.MeshPhongMaterial({
             name: orig.name,
             color: orig.color ? orig.color.clone() : new THREE.Color(0xffffff),
             map: isTrunk && barkTex ? barkTex : (orig.map || null),
+            side: isFoliageCard ? THREE.DoubleSide : THREE.FrontSide,
             shininess: 12,
             specular: 0x111111,
           });
@@ -108,7 +129,7 @@ function convertMaterials(name, root, loadedTextures) {
 }
 
 /**
- * Load all 10 GLB models and 3 textures.
+ * Load all 14 GLB models and 3 textures.
  * Resolves immediately in headless Node environments.
  */
 export async function loadAllAssets() {

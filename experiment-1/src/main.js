@@ -52,6 +52,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.xr.enabled = true;
+renderer.shadowMap.enabled = false;
 document.body.appendChild(renderer.domElement);
 
 // Player Rig
@@ -173,6 +174,9 @@ function createRemoteAvatar(playerId) {
   const targetHeadRot = new THREE.Quaternion();
   const targetPistolPos = new THREE.Vector3(cfg.laneX + 0.18, 1.45, -0.38);
   const targetPistolRot = new THREE.Quaternion();
+  const tmpMuzzleWorld = new THREE.Vector3();
+  const tmpFwd = new THREE.Vector3();
+  const tmpWorldQuat = new THREE.Quaternion();
 
   return {
     group,
@@ -186,17 +190,18 @@ function createRemoteAvatar(playerId) {
       if (pose.pistolRot) targetPistolRot.fromArray(pose.pistolRot);
     },
     tick() {
+      if (!group.visible) return;
       headGroup.position.lerp(targetHeadPos, 0.45);
       headGroup.quaternion.slerp(targetHeadRot, 0.45);
       pistolGroup.position.lerp(targetPistolPos, 0.45);
       pistolGroup.quaternion.slerp(targetPistolRot, 0.45);
 
-      const muzzleWorld = new THREE.Vector3(0, 0.024, -0.125).applyMatrix4(pistolGroup.matrixWorld);
-      const fwd = new THREE.Vector3(0, 0, -1)
-        .applyQuaternion(pistolGroup.getWorldQuaternion(new THREE.Quaternion()))
-        .normalize();
+      pistolGroup.updateMatrixWorld(true);
+      tmpMuzzleWorld.set(0, 0.024, -0.125).applyMatrix4(pistolGroup.matrixWorld);
+      pistolGroup.getWorldQuaternion(tmpWorldQuat);
+      tmpFwd.set(0, 0, -1).applyQuaternion(tmpWorldQuat).normalize();
 
-      laserDot.position.copy(muzzleWorld).addScaledVector(fwd, 12.0);
+      laserDot.position.copy(tmpMuzzleWorld).addScaledVector(tmpFwd, 12.0);
       laserDot.visible = true;
       laserBeam.scale.z = 12.0;
     },
@@ -235,6 +240,7 @@ let lastTickSecond = -1;
 
 const animals = [];
 let activeBoss = null;
+let pendingBonusTimeout = null;
 
 let forest = null;
 let galleryCounter = null;
@@ -248,8 +254,8 @@ function spawnDeer(isBuck = Math.random() < 0.65) {
   const route = routes.length > 0 ? routes[Math.floor(Math.random() * routes.length)] : null;
 
   // Ensure minimum separation of 2.5m from existing living deer
-  let spawnX = route ? route.entry.x : (Math.random() < 0.5 ? -7.2 : 7.2);
-  let spawnZ = route ? route.entry.z : -5.0 - Math.random() * 4.0;
+  let spawnX = route ? route.entry.x : (Math.random() < 0.5 ? -8.4 : 8.4);
+  let spawnZ = route ? route.entry.z : -4.8 - Math.random() * 4.2;
 
   for (let attempt = 0; attempt < 5; attempt++) {
     let tooClose = false;
@@ -280,11 +286,11 @@ function spawnDeer(isBuck = Math.random() < 0.65) {
   return deer;
 }
 
-function spawnBonusCritter() {
-  const isSquirrel = Math.random() < 0.5;
-  const startX = Math.random() < 0.5 ? -6.2 : 6.2;
+function spawnBonusCritter(forceKind = null) {
+  const isSquirrel = forceKind ? forceKind === 'squirrel' : Math.random() < 0.5;
+  const startX = Math.random() < 0.5 ? -7.8 : 7.8;
   const heading = startX < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-  const zPos = -3.5 - Math.random() * 6.5;
+  const zPos = -3.4 - Math.random() * 6.8;
 
   const CritterClass = isSquirrel ? BalloonSquirrel : BalloonRabbit;
   const critter = new CritterClass({
@@ -300,6 +306,10 @@ function spawnBonusCritter() {
 }
 
 function clearAllAnimals() {
+  if (pendingBonusTimeout !== null) {
+    clearTimeout(pendingBonusTimeout);
+    pendingBonusTimeout = null;
+  }
   for (let i = animals.length - 1; i >= 0; i--) {
     animals[i].destroy(scene);
   }
@@ -311,6 +321,10 @@ function clearAllAnimals() {
 // --- Match Progression ---
 function startMatch() {
   if (!network.isHost) return;
+  if (pendingBonusTimeout !== null) {
+    clearTimeout(pendingBonusTimeout);
+    pendingBonusTimeout = null;
+  }
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
   startHuntingRound();
@@ -325,6 +339,7 @@ function startHuntingRound() {
 
   sound.playRoundStart();
   scoreboard.setTargetVisible(false);
+  const huntStatus = 'HUNT BUCKS (+150) & CRITTERS (+50)! AVOID DOES (-150)!';
   scoreboard.setData({
     round: 'TEMPERATE HUNT',
     scores: playerScores,
@@ -332,14 +347,16 @@ function startHuntingRound() {
     score: playerScores[network.playerId] || 0,
     pops: playerPops[network.playerId] || 0,
     timeLeft: roundTimer,
-    statusText: 'HUNT WHITETAIL BUCKS (+150)! WATCH FOR DOES (-150)!',
+    statusText: huntStatus,
     statusColor: '#fbbf24',
   });
 
-  // Spawn initial wave of 3-4 deer, well-spaced
+  // Spawn initial wave of deer + scurrying critters
   spawnDeer(true);
   spawnDeer(false);
   spawnDeer(true);
+  spawnBonusCritter('rabbit');
+  spawnBonusCritter('squirrel');
 
   network.broadcast({
     type: 'state',
@@ -347,7 +364,7 @@ function startHuntingRound() {
     roundTimer,
     scores: playerScores,
     pops: playerPops,
-    statusText: 'HUNT WHITETAIL BUCKS (+150)! WATCH FOR DOES (-150)!',
+    statusText: huntStatus,
     statusColor: '#fbbf24',
     roundHeader: 'TEMPERATE HUNT',
   });
@@ -480,9 +497,11 @@ function finishMatch() {
     roundHeader: 'MATCH COMPLETE',
   });
 
-  // Spawn peaceful idle deer in the background
+  // Spawn peaceful idle wildlife (deer + bunnies + squirrels) in the forest
   spawnDeer(true);
   spawnDeer(false);
+  spawnBonusCritter('rabbit');
+  spawnBonusCritter('squirrel');
 }
 
 function handleStartTargetHit(shooterPlayerId = 1) {
@@ -533,6 +552,9 @@ function executeFx(fx) {
       sound.playRubberSqueak();
       sound.playDeerSnort();
     }
+  } else if (fx.fxType === 'target_hit') {
+    particles.spawnPopBurst(point, 0xef233c, 24);
+    sound.playBalloonPop(true);
   } else if (fx.fxType === 'tracer') {
     if (fx.origin && fx.hitPoint) {
       const cfg = PLAYER_CONFIGS[fx.playerId] || PLAYER_CONFIGS[1];
@@ -604,14 +626,17 @@ function resolveShotAuthoritatively(shot) {
         executeFx(fxPayload);
         network.broadcast(fxPayload);
 
-        // Immediate replacement for bonus round to keep clearing lively
+        // Immediate replacement for critters during hunt & bonus round
         if (gameState === 'BONUS_1' && popData.isBonus) {
+          spawnBonusCritter();
+        } else if (gameState === 'ROUND_1' && popData.isBonus) {
           spawnBonusCritter();
         }
 
         // Boss defeated -> Transition to Bonus round
         if (isBossKind && popData.isFatal) {
-          setTimeout(() => {
+          pendingBonusTimeout = setTimeout(() => {
+            pendingBonusTimeout = null;
             if (gameState === 'BOSS_1') {
               startBonusRound();
             }
@@ -877,25 +902,98 @@ window.addEventListener('pointerdown', (e) => {
   }
 });
 
-// --- WebXR Setup ---
+// --- WebXR Setup (Both Left & Right Controllers Supported) ---
 let activeSession = null;
-let controller = null;
+let controller0 = null;
+let controller1 = null;
+let activeController = null;
+let userPinnedHand = false;
+const controllerMeta = new Map();
 
-function setupXRControllers() {
-  controller = renderer.xr.getController(0);
-  controller.addEventListener('selectstart', () => {
+function attachPistolToController(ctrl) {
+  if (!ctrl) return;
+  activeController = ctrl;
+  const meta = controllerMeta.get(ctrl);
+  if (pistol) {
+    pistol.attachToController(ctrl, meta ? meta.handedness : 'right');
+  }
+}
+
+function registerXRController(ctrl) {
+  ctrl.addEventListener('connected', (event) => {
+    const handedness = event.data && event.data.handedness ? event.data.handedness : 'unknown';
+    controllerMeta.set(ctrl, { handedness, connected: true });
+
+    if (
+      activeSession &&
+      (!activeController || (handedness === 'right' && !userPinnedHand))
+    ) {
+      attachPistolToController(ctrl);
+    }
+  });
+
+  ctrl.addEventListener('disconnected', () => {
+    const meta = controllerMeta.get(ctrl);
+    if (meta) meta.connected = false;
+
+    if (ctrl === activeController) {
+      activeController = null;
+      userPinnedHand = false;
+      const other = [controller0, controller1].find((c) => {
+        const m = controllerMeta.get(c);
+        return c !== ctrl && m && m.connected;
+      });
+      if (other) {
+        attachPistolToController(other);
+      }
+    }
+  });
+
+  ctrl.addEventListener('squeezestart', () => {
+    if (ctrl !== activeController) {
+      userPinnedHand = true;
+      attachPistolToController(ctrl);
+    }
+  });
+
+  ctrl.addEventListener('selectstart', () => {
+    if (ctrl !== activeController) {
+      userPinnedHand = true;
+      attachPistolToController(ctrl);
+    }
     handleShot();
   });
-  playerRig.add(controller);
+
+  playerRig.add(ctrl);
+}
+
+function setupXRControllers() {
+  controller0 = renderer.xr.getController(0);
+  controller1 = renderer.xr.getController(1);
+  registerXRController(controller0);
+  registerXRController(controller1);
 
   renderer.xr.addEventListener('sessionstart', () => {
     activeSession = renderer.xr.getSession();
-    if (pistol) pistol.attachToController(controller);
+    if (renderer.xr.setFoveation) {
+      renderer.xr.setFoveation(1.0);
+    }
+    const rightCtrl = [controller0, controller1].find((c) => {
+      const m = controllerMeta.get(c);
+      return m && m.connected && m.handedness === 'right';
+    });
+    const anyCtrl = [controller0, controller1].find((c) => {
+      const m = controllerMeta.get(c);
+      return m && m.connected;
+    });
+    attachPistolToController(rightCtrl || anyCtrl || controller0);
     if (crosshairEl) crosshairEl.style.display = 'none';
   });
 
   renderer.xr.addEventListener('sessionend', () => {
     activeSession = null;
+    activeController = null;
+    userPinnedHand = false;
     if (pistol) pistol.attachToDesktop();
     if (crosshairEl) crosshairEl.style.display = 'block';
   });
@@ -948,14 +1046,19 @@ if (btnVR) btnVR.addEventListener('click', () => startXRSession('immersive-vr'))
 
 // --- Main Simulation & Render Loop ---
 let lastFrameTime = performance.now();
+let elapsedTime = 0;
 let syncTimer = 0;
 let poseTimer = 0;
+const _tmpCamPos = new THREE.Vector3();
+const _tmpCamQuat = new THREE.Quaternion();
+const _tmpPistolPos = new THREE.Vector3();
+const _tmpPistolQuat = new THREE.Quaternion();
 
 function animate(currentTime) {
-  renderer.setAnimationLoop(animate);
-
-  const dt = Math.min((currentTime - lastFrameTime) * 0.001, 0.08);
-  lastFrameTime = currentTime;
+  const now = typeof currentTime === 'number' && currentTime > 0 ? currentTime : performance.now();
+  const dt = Math.max(0, Math.min((now - lastFrameTime) * 0.001, 0.08));
+  lastFrameTime = now;
+  elapsedTime += dt;
 
   // 1. Update Game Timers (Host Authoritative)
   if (network.isHost) {
@@ -982,18 +1085,41 @@ function animate(currentTime) {
   // 2. Population Maintenance
   if (network.isHost) {
     if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
-      const livingCount = animals.filter((a) => a.isAlive).length;
-      if (livingCount < 3) {
+      let deerCount = 0;
+      let critterCount = 0;
+      for (let i = 0; i < animals.length; i++) {
+        const a = animals[i];
+        if (!a.isAlive) continue;
+        if (a.kind === 'buck' || a.kind === 'doe') deerCount++;
+        else if (a.kind === 'squirrel' || a.kind === 'rabbit') critterCount++;
+      }
+      if (deerCount < 2) {
         spawnDeer(Math.random() < 0.5);
       }
+      if (critterCount < 2) {
+        spawnBonusCritter();
+      }
     } else if (gameState === 'ROUND_1') {
-      const livingCount = animals.filter((a) => a.isAlive).length;
-      if (livingCount < 4) {
+      let deerCount = 0;
+      let critterCount = 0;
+      for (let i = 0; i < animals.length; i++) {
+        const a = animals[i];
+        if (!a.isAlive) continue;
+        if (a.kind === 'buck' || a.kind === 'doe') deerCount++;
+        else if (a.kind === 'squirrel' || a.kind === 'rabbit') critterCount++;
+      }
+      if (deerCount < 4) {
         spawnDeer(Math.random() < 0.65);
       }
+      if (critterCount < 3) {
+        spawnBonusCritter();
+      }
     } else if (gameState === 'BONUS_1') {
-      const livingCount = animals.filter((a) => a.isAlive).length;
-      if (livingCount < 6) {
+      let critterCount = 0;
+      for (let i = 0; i < animals.length; i++) {
+        if (animals[i].isAlive) critterCount++;
+      }
+      if (critterCount < 7) {
         spawnBonusCritter();
       }
     }
@@ -1043,7 +1169,7 @@ function animate(currentTime) {
     }
   }
 
-  // 4. Update Pistol, Particles, Scoreboard, Counter
+  // 4. Update Pistol, Particles, Scoreboard, Counter, Forest
   if (pistol) {
     pistol.update(dt, animals, scoreboard ? scoreboard.targetHitbox : null);
   }
@@ -1061,7 +1187,10 @@ function animate(currentTime) {
     scoreboard.update(dt);
   }
   if (galleryCounter) {
-    galleryCounter.update(dt);
+    galleryCounter.update(elapsedTime);
+  }
+  if (forest) {
+    forest.update(elapsedTime);
   }
 
   // 5. Remote Avatars Tick
@@ -1104,25 +1233,21 @@ function animate(currentTime) {
     poseTimer += dt;
     if (poseTimer >= 0.033) {
       poseTimer = 0;
-      const camWorldPos = new THREE.Vector3();
-      const camWorldQuat = new THREE.Quaternion();
-      camera.getWorldPosition(camWorldPos);
-      camera.getWorldQuaternion(camWorldQuat);
+      camera.getWorldPosition(_tmpCamPos);
+      camera.getWorldQuaternion(_tmpCamQuat);
 
-      const pistolWorldPos = new THREE.Vector3();
-      const pistolWorldQuat = new THREE.Quaternion();
       if (pistol) {
-        pistol.group.getWorldPosition(pistolWorldPos);
-        pistol.group.getWorldQuaternion(pistolWorldQuat);
+        pistol.group.getWorldPosition(_tmpPistolPos);
+        pistol.group.getWorldQuaternion(_tmpPistolQuat);
       }
 
       network.broadcast({
         type: 'pose',
         playerId: network.playerId,
-        cameraPos: [camWorldPos.x, camWorldPos.y, camWorldPos.z],
-        cameraRot: [camWorldQuat.x, camWorldQuat.y, camWorldQuat.z, camWorldQuat.w],
-        pistolPos: [pistolWorldPos.x, pistolWorldPos.y, pistolWorldPos.z],
-        pistolRot: [pistolWorldQuat.x, pistolWorldQuat.y, pistolWorldQuat.z, pistolWorldQuat.w],
+        cameraPos: [_tmpCamPos.x, _tmpCamPos.y, _tmpCamPos.z],
+        cameraRot: [_tmpCamQuat.x, _tmpCamQuat.y, _tmpCamQuat.z, _tmpCamQuat.w],
+        pistolPos: [_tmpPistolPos.x, _tmpPistolPos.y, _tmpPistolPos.z],
+        pistolRot: [_tmpPistolQuat.x, _tmpPistolQuat.y, _tmpPistolQuat.z, _tmpPistolQuat.w],
       });
     }
   }
@@ -1165,11 +1290,13 @@ async function boot() {
   sound.setBiomeAmbience('temperate');
 
   // Spawn initial gallery wildlife strolling through the trees
-  for (let i = 0; i < 3; i++) {
-    spawnDeer(i === 0);
-  }
+  spawnDeer(true);
+  spawnDeer(false);
+  spawnBonusCritter('rabbit');
+  spawnBonusCritter('squirrel');
 
-  // Start Animation Loop
+  // Start Animation Loop (single registration)
+  lastFrameTime = performance.now();
   renderer.setAnimationLoop(animate);
 }
 

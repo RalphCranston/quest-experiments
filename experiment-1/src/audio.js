@@ -37,6 +37,8 @@ class SoundEngine {
     this.currentAmbienceGain = null;
     this.isAmbienceRunning = false;
     this.proceduralAmbienceActive = false;
+    this.proceduralWindSource = null;
+    this.proceduralWindGain = null;
 
     // Pre-bind public methods
     this.init = this.init.bind(this);
@@ -138,6 +140,15 @@ class SoundEngine {
       source.connect(gain);
       gain.connect(this.masterGain);
 
+      if (!loop) {
+        source.onended = () => {
+          try {
+            source.disconnect();
+            gain.disconnect();
+          } catch (_) {}
+        };
+      }
+
       source.start(now);
       return { source, gain };
     } catch (e) {
@@ -199,6 +210,21 @@ class SoundEngine {
 
     if (buffer) {
       try {
+        if (this.proceduralAmbienceActive) {
+          try {
+            if (this.proceduralWindSource) {
+              this.proceduralWindSource.stop();
+              this.proceduralWindSource.disconnect();
+            }
+            if (this.proceduralWindGain) {
+              this.proceduralWindGain.disconnect();
+            }
+          } catch (_) {}
+          this.proceduralWindSource = null;
+          this.proceduralWindGain = null;
+          this.proceduralAmbienceActive = false;
+        }
+
         const now = this.ctx.currentTime;
         const source = this.ctx.createBufferSource();
         source.buffer = buffer;
@@ -297,6 +323,10 @@ class SoundEngine {
     this._synthStartFanfare();
   }
 
+  playRoundStart() {
+    this.playStartFanfare();
+  }
+
   // --- 9. Round Complete (round_complete.mp3) ---
   playRoundComplete() {
     if (this.playSample('round_complete', { volume: 0.95 })) {
@@ -313,12 +343,20 @@ class SoundEngine {
     this._synthTick();
   }
 
+  playCountdownTick() {
+    this.playTick();
+  }
+
   // --- 11. Penalty Buzzer (penalty_buzzer.mp3) ---
   playEliminatedBuzzer() {
     if (this.playSample('penalty_buzzer', { volume: 0.95 })) {
       return;
     }
     this._synthEliminatedBuzzer();
+  }
+
+  playPenaltyBuzzer() {
+    this.playEliminatedBuzzer();
   }
 
   // --- 12. Bear Roar (bear_roar.mp3) ---
@@ -916,6 +954,8 @@ class SoundEngine {
       windGain.connect(this.masterGain);
 
       windSource.start();
+      this.proceduralWindSource = windSource;
+      this.proceduralWindGain = windGain;
     } catch (_) {}
   }
 }

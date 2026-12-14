@@ -251,7 +251,7 @@ export class NetworkManager {
             } else if (data.type === 'players_update') {
               this.activePlayers = data.activePlayers;
               this.onPlayersChanged(this.activePlayers, this.playerId);
-            } else if (data.type === 'state') {
+            } else if (data.type === 'state' || data.type === 'sync') {
               this.onStateSnapshot(data);
             } else if (data.type === 'fx') {
               this.onFx(data);

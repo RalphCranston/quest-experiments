@@ -6,10 +6,10 @@ import { getModel, getTexture } from './assets.js';
  * - Opaque curved AR cyclorama backdrop strictly behind z <= -1.6 mapped with './backdrops/temperate.jpg'
  * - Matching THREE.FogExp2(0x4a5b51, 0.036) + misty overhead canopy cap
  * - Undulating ground (x in [-18, 18], z in [-1.6, -28]) mapped with './textures/forest_ground.jpg'
- * - Cloned geometries extracted from Blender-sculpted GLB models (pine_tree, moss_boulder, fallen_log, fern)
- *   with baked matrixWorld into InstancedMeshes (< 15 draw calls total)
- * - Dense tree lines on sides (|x| >= 4.4) and deep back (z <= -10.8)
- * - Open, clean sightlines in center clearing (x in [-3.8, 3.8], z in [-3.0, -10.2])
+ * - Cloned geometries extracted from Blender-sculpted GLB models (pine_tree, moss_boulder, fallen_log, fern,
+ *   tree_stump, forest_bush, mushroom_cluster, tall_grass) with baked matrixWorld into InstancedMeshes (< 25 draw calls total)
+ * - Dense overlapping tree + bush curtains on sides (|x| >= 4.35) and deep back (z <= -10.8)
+ * - Open, clean sightlines in center clearing (x in [-3.8, 3.8], z in [-2.6, -10.5])
  */
 
 export function getGroundHeight(x, z) {
@@ -265,13 +265,21 @@ export class BalloonForest {
     const boulderModel = getModel('moss_boulder');
     const logModel = getModel('fallen_log');
     const fernModel = getModel('fern');
+    const stumpModel = getModel('tree_stump');
+    const bushModel = getModel('forest_bush');
+    const mushroomModel = getModel('mushroom_cluster');
+    const grassModel = getModel('tall_grass');
 
     const pineParts = extractMeshParts(pineTreeModel, 'PineTree');
     const boulderParts = extractMeshParts(boulderModel, 'Boulder');
     const logParts = extractMeshParts(logModel, 'FallenLog');
     const fernParts = extractMeshParts(fernModel, 'Fern');
+    const stumpParts = extractMeshParts(stumpModel, 'TreeStump');
+    const bushParts = extractMeshParts(bushModel, 'ForestBush');
+    const mushroomParts = extractMeshParts(mushroomModel, 'MushroomCluster');
+    const grassParts = extractMeshParts(grassModel, 'TallGrass');
 
-    // 1. PINE TREES (Dense sides |x| >= 4.4 and dense deep back z <= -10.8)
+    // 1. PINE TREES (Dense overlapping curtains on sides |x| >= 4.35 and back z <= -10.8)
     const treeTransforms = [];
     const rnd = (seed) => {
       const s = Math.sin(seed) * 10000;
@@ -284,44 +292,122 @@ export class BalloonForest {
       return rnd(seed);
     };
 
-    // Dense side tree lines
-    for (let i = 0; i < 34; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const x = side * (4.5 + nextRnd() * 10.5);
-      const z = -2.6 - nextRnd() * 22.0;
-      const y = getGroundHeight(x, z);
-      const s = 0.85 + nextRnd() * 0.45;
-      const rotY = nextRnd() * Math.PI * 2;
-      treeTransforms.push({ x, y, z, ry: rotY, sx: s, sy: s, sz: s });
+    // Structured left & right inner curtain rows (~18 trees per side = 36 trees, spacing ~1.35m)
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 18; i++) {
+        const zBase = -2.2 - (i / 17) * 11.0;
+        const z = zBase + (nextRnd() - 0.5) * 0.45;
+        // Stagger inner and second staggered row so zero clear gaps remain
+        const rowOffset = i % 2 === 0 ? 0.0 : 0.85;
+        const x = side * (4.35 + rowOffset + nextRnd() * 0.65);
+        const y = getGroundHeight(x, z);
+        const s = 0.92 + nextRnd() * 0.42;
+        const rotY = nextRnd() * Math.PI * 2;
+        treeTransforms.push({ x, y, z, ry: rotY, sx: s, sy: s, sz: s });
 
-      // Add to obstacle list if near the active clearing
-      if (Math.abs(x) < 7.5 && z > -12.0) {
-        this.obstacles.push({ x, z, radius: 0.65 * s });
+        if (Math.abs(x) < 5.6 && z > -11.4) {
+          this.obstacles.push({ x, z, radius: 0.65 * s });
+        }
       }
     }
 
-    // Dense deep back forest (z <= -10.8)
-    for (let i = 0; i < 28; i++) {
-      const x = (nextRnd() - 0.5) * 28.0;
-      const z = -11.2 - nextRnd() * 14.5;
+    // Deep mid/outer side forest (44 trees from |x| = 6.0..14.8, z = -2.2..-24.0)
+    for (let i = 0; i < 44; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = side * (6.0 + nextRnd() * 8.8);
+      const z = -2.2 - nextRnd() * 21.8;
       const y = getGroundHeight(x, z);
-      const s = 0.9 + nextRnd() * 0.55;
+      const s = 0.95 + nextRnd() * 0.55;
+      const rotY = nextRnd() * Math.PI * 2;
+      treeTransforms.push({ x, y, z, ry: rotY, sx: s, sy: s, sz: s });
+    }
+
+    // Structured back tree curtain (16 trees across z = -10.8..-12.6)
+    for (let i = 0; i < 16; i++) {
+      const xBase = -11.5 + (i / 15) * 23.0;
+      const x = xBase + (nextRnd() - 0.5) * 0.55;
+      const z = -10.8 - (i % 2) * 0.9 - nextRnd() * 0.9;
+      const y = getGroundHeight(x, z);
+      const s = 0.95 + nextRnd() * 0.45;
       const rotY = nextRnd() * Math.PI * 2;
       treeTransforms.push({ x, y, z, ry: rotY, sx: s, sy: s, sz: s });
 
-      if (z > -13.5 && Math.abs(x) < 5.0) {
-        this.obstacles.push({ x, z, radius: 0.7 * s });
+      if (Math.abs(x) < 5.6 && z > -11.4) {
+        this.obstacles.push({ x, z, radius: 0.68 * s });
       }
+    }
+
+    // Deep back forest (26 trees across z = -12.8..-24.5)
+    for (let i = 0; i < 26; i++) {
+      const x = (nextRnd() - 0.5) * 29.0;
+      const z = -12.8 - nextRnd() * 11.7;
+      const y = getGroundHeight(x, z);
+      const s = 0.95 + nextRnd() * 0.55;
+      const rotY = nextRnd() * Math.PI * 2;
+      treeTransforms.push({ x, y, z, ry: rotY, sx: s, sy: s, sz: s });
     }
 
     createBatchedInstances(pineParts, treeTransforms).forEach((inst) =>
       this.portalGroup.add(inst)
     );
 
-    // 2. MOSS BOULDERS
+    // 2. TREE STUMPS (3 hero stumps framing clearing + 10 along tree lines)
+    const heroStumps = [
+      { x: -3.3, z: -4.6, s: 1.05, ry: 0.4 },
+      { x: 3.1, z: -7.1, s: 1.1, ry: 2.1 },
+      { x: -0.5, z: -9.6, s: 1.0, ry: 4.3 },
+    ];
+    const stumpTransforms = heroStumps.map((st) => {
+      const y = getGroundHeight(st.x, st.z);
+      this.obstacles.push({ x: st.x, z: st.z, radius: 0.55 * st.s });
+      this.popUpSpots.push({ x: st.x, z: st.z });
+      return { x: st.x, y, z: st.z, ry: st.ry, sx: st.s, sy: st.s, sz: st.s };
+    });
+
+    for (let i = 0; i < 10; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = i >= 8 ? (nextRnd() - 0.5) * 7.5 : side * (4.2 + nextRnd() * 5.3);
+      const z = i >= 8 ? -11.2 - nextRnd() * 3.0 : -3.2 - nextRnd() * 11.3;
+      const y = getGroundHeight(x, z);
+      const s = 0.85 + nextRnd() * 0.45;
+      stumpTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s, sz: s });
+      if (Math.abs(x) < 5.6 && z > -11.4) {
+        this.obstacles.push({ x, z, radius: 0.5 * s });
+      }
+    }
+
+    createBatchedInstances(stumpParts, stumpTransforms).forEach((inst) =>
+      this.portalGroup.add(inst)
+    );
+
+    // 3. FOREST BUSHES (34 dense ground-level shrubs hiding animal entry/exit spawns)
+    const bushTransforms = [];
+    // Side bush walls (24 bushes)
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 12; i++) {
+        const z = -2.4 - (i / 11) * 10.8 + (nextRnd() - 0.5) * 0.4;
+        const x = side * (4.15 + (i % 2) * 0.9 + nextRnd() * 2.0);
+        const y = getGroundHeight(x, z);
+        const s = 0.88 + nextRnd() * 0.45;
+        bushTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s * 0.95, sz: s });
+      }
+    }
+    // Back bush wall (10 bushes)
+    for (let i = 0; i < 10; i++) {
+      const x = -8.5 + (i / 9) * 17.0 + (nextRnd() - 0.5) * 0.6;
+      const z = -10.4 - nextRnd() * 3.1;
+      const y = getGroundHeight(x, z);
+      const s = 0.9 + nextRnd() * 0.45;
+      bushTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s * 0.95, sz: s });
+    }
+
+    createBatchedInstances(bushParts, bushTransforms).forEach((inst) =>
+      this.portalGroup.add(inst)
+    );
+
+    // 4. MOSS BOULDERS
     // 2 low mossy boulders in the center clearing + scattered boulders in woods
     const boulderTransforms = [
-      // Sparse clearing boulders (clean sightlines)
       { x: 2.3, y: getGroundHeight(2.3, -5.6), z: -5.6, ry: 0.4, sx: 0.85, sy: 0.75, sz: 0.85 },
       { x: -2.1, y: getGroundHeight(-2.1, -8.4), z: -8.4, ry: 1.8, sx: 0.95, sy: 0.8, sz: 0.9 },
     ];
@@ -331,7 +417,6 @@ export class BalloonForest {
     );
     this.popUpSpots.push({ x: 2.3, z: -5.6 }, { x: -2.1, z: -8.4 });
 
-    // Additional deep wood boulders
     for (let i = 0; i < 14; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const x = side * (4.2 + nextRnd() * 9.0);
@@ -339,7 +424,7 @@ export class BalloonForest {
       const y = getGroundHeight(x, z);
       const s = 0.8 + nextRnd() * 0.5;
       boulderTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s, sz: s });
-      if (Math.abs(x) < 6.0 && z > -11.0) {
+      if (Math.abs(x) < 5.6 && z > -11.4) {
         this.obstacles.push({ x, z, radius: 0.5 * s });
       }
     }
@@ -348,8 +433,7 @@ export class BalloonForest {
       this.portalGroup.add(inst)
     );
 
-    // 3. FALLEN LOGS
-    // 1 low mossy log in clearing + scattered logs on sides
+    // 5. FALLEN LOGS
     const logTransforms = [
       { x: -1.7, y: getGroundHeight(-1.7, -6.4), z: -6.4, rx: 0.05, ry: 0.35, rz: 0.02, sx: 1.05, sy: 1.0, sz: 1.05 },
     ];
@@ -379,14 +463,14 @@ export class BalloonForest {
       this.portalGroup.add(inst)
     );
 
-    // 4. FERNS (clustered around boulders, logs, and tree bases)
-    const fernTransforms = [];
-    // 3 gentle ferns in clearing near the props
-    fernTransforms.push(
+    // 6. FERNS (clustered around boulders, logs, stumps, and tree bases)
+    const fernTransforms = [
       { x: 2.8, y: getGroundHeight(2.8, -5.3), z: -5.3, ry: 0.5, sx: 0.8, sy: 0.8, sz: 0.8 },
       { x: -2.6, y: getGroundHeight(-2.6, -8.1), z: -8.1, ry: 2.1, sx: 0.9, sy: 0.9, sz: 0.9 },
-      { x: -1.2, y: getGroundHeight(-1.2, -6.8), z: -6.8, ry: 1.2, sx: 0.85, sy: 0.85, sz: 0.85 }
-    );
+      { x: -1.2, y: getGroundHeight(-1.2, -6.8), z: -6.8, ry: 1.2, sx: 0.85, sy: 0.85, sz: 0.85 },
+      { x: -3.7, y: getGroundHeight(-3.7, -4.9), z: -4.9, ry: 0.9, sx: 0.85, sy: 0.85, sz: 0.85 },
+      { x: 3.5, y: getGroundHeight(3.5, -7.4), z: -7.4, ry: 3.4, sx: 0.85, sy: 0.85, sz: 0.85 },
+    ];
 
     for (let i = 0; i < 38; i++) {
       const side = i % 2 === 0 ? -1 : 1;
@@ -400,45 +484,103 @@ export class BalloonForest {
     createBatchedInstances(fernParts, fernTransforms).forEach((inst) =>
       this.portalGroup.add(inst)
     );
+
+    // 7. MUSHROOM CLUSTERS (20 instances beside stumps, logs, boulders, and tree bases)
+    const propAnchors = [
+      { x: -3.3, z: -4.6 },
+      { x: 3.1, z: -7.1 },
+      { x: -0.5, z: -9.6 },
+      { x: 2.3, z: -5.6 },
+      { x: -2.1, z: -8.4 },
+      { x: -1.7, z: -6.4 },
+    ];
+    const mushroomTransforms = [];
+    for (let i = 0; i < 8; i++) {
+      const anchor = propAnchors[i % propAnchors.length];
+      const ang = nextRnd() * Math.PI * 2;
+      const dist = 0.45 + nextRnd() * 0.30;
+      const x = anchor.x + Math.cos(ang) * dist;
+      const z = anchor.z + Math.sin(ang) * dist;
+      const y = getGroundHeight(x, z);
+      const s = 0.85 + nextRnd() * 0.4;
+      mushroomTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s, sz: s });
+    }
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = side * (3.9 + nextRnd() * 4.5);
+      const z = -3.0 - nextRnd() * 11.0;
+      const y = getGroundHeight(x, z);
+      const s = 0.85 + nextRnd() * 0.45;
+      mushroomTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s, sz: s });
+    }
+
+    createBatchedInstances(mushroomParts, mushroomTransforms).forEach((inst) =>
+      this.portalGroup.add(inst)
+    );
+
+    // 8. TALL GRASS & WILDFLOWERS (36 low-profile tufts around clearing props & woods)
+    const grassTransforms = [];
+    for (let i = 0; i < 14; i++) {
+      const anchor = propAnchors[i % propAnchors.length];
+      const ang = nextRnd() * Math.PI * 2;
+      const dist = 0.5 + nextRnd() * 0.55;
+      const x = anchor.x + Math.cos(ang) * dist;
+      const z = anchor.z + Math.sin(ang) * dist;
+      const y = getGroundHeight(x, z);
+      const s = 0.85 + nextRnd() * 0.4;
+      grassTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s, sz: s });
+    }
+    for (let i = 0; i < 22; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = i >= 16 ? (nextRnd() - 0.5) * 10.0 : side * (3.6 + nextRnd() * 6.0);
+      const z = i >= 16 ? -9.5 - nextRnd() * 3.5 : -2.6 - nextRnd() * 10.5;
+      const y = getGroundHeight(x, z);
+      const s = 0.85 + nextRnd() * 0.5;
+      grassTransforms.push({ x, y, z, ry: nextRnd() * Math.PI * 2, sx: s, sy: s, sz: s });
+    }
+
+    createBatchedInstances(grassParts, grassTransforms).forEach((inst) =>
+      this.portalGroup.add(inst)
+    );
   }
 
   _setupRoutesAndObstacles() {
-    // Deep tree-line entry routes into clearing and exit targets across the opposite tree line
+    // Deep behind-curtain entry routes (|x| >= 8.4 or z <= -14.4) into clearing and exit targets
     this.entryRoutes = [
       {
-        entry: { x: -7.2, z: -5.2 },
-        interior: { x: -1.2, z: -5.8 },
-        exit: { x: 7.6, z: -7.2 },
+        entry: { x: -8.4, z: -4.8 },
+        interior: { x: -1.2, z: -5.6 },
+        exit: { x: 8.8, z: -7.0 },
       },
       {
-        entry: { x: 7.2, z: -6.6 },
+        entry: { x: 8.4, z: -6.4 },
         interior: { x: 0.8, z: -6.8 },
-        exit: { x: -7.6, z: -5.2 },
+        exit: { x: -8.8, z: -5.2 },
       },
       {
-        entry: { x: -7.2, z: -8.5 },
-        interior: { x: -1.8, z: -7.5 },
-        exit: { x: 7.6, z: -5.5 },
+        entry: { x: -8.4, z: -8.6 },
+        interior: { x: -1.6, z: -7.4 },
+        exit: { x: 8.8, z: -5.2 },
       },
       {
-        entry: { x: 7.2, z: -4.8 },
+        entry: { x: 8.4, z: -4.5 },
         interior: { x: 1.5, z: -5.2 },
-        exit: { x: -7.6, z: -8.2 },
+        exit: { x: -8.8, z: -8.4 },
       },
       {
-        entry: { x: -4.2, z: -13.2 },
-        interior: { x: -1.0, z: -8.2 },
-        exit: { x: 6.8, z: -4.8 },
+        entry: { x: -4.2, z: -14.4 },
+        interior: { x: -1.0, z: -8.0 },
+        exit: { x: 8.8, z: -4.8 },
       },
       {
-        entry: { x: 4.2, z: -13.2 },
-        interior: { x: 1.2, z: -8.0 },
-        exit: { x: -6.8, z: -4.8 },
+        entry: { x: 4.2, z: -14.4 },
+        interior: { x: 1.2, z: -7.8 },
+        exit: { x: -8.8, z: -4.8 },
       },
       {
-        entry: { x: 0.0, z: -13.2 },
-        interior: { x: -0.5, z: -6.5 },
-        exit: { x: 0.0, z: -14.2 },
+        entry: { x: 0.0, z: -14.4 },
+        interior: { x: -0.4, z: -6.4 },
+        exit: { x: 0.0, z: -14.8 },
       },
     ];
   }
@@ -457,11 +599,11 @@ export class BalloonForest {
 
   getTreeSpawnSpots() {
     return [
-      { x: -7.2, z: -5.2 },
-      { x: 7.2, z: -6.6 },
-      { x: -7.2, z: -8.5 },
-      { x: 7.2, z: -4.8 },
-      { x: 0.0, z: -13.2 },
+      { x: -8.4, z: -4.8 },
+      { x: 8.4, z: -6.4 },
+      { x: -8.4, z: -8.6 },
+      { x: 8.4, z: -4.5 },
+      { x: 0.0, z: -14.4 },
     ];
   }
 
