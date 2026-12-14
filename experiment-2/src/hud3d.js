@@ -157,9 +157,12 @@ export class TabletopHud3D {
     this.root.add(this.buttonGroup);
 
     const btnDefs = [
-      { id: 'race_action', label: 'RESTART RACE', x: -0.17, color: '#22c55e' },
-      { id: 'toggle_steer', label: 'STEER: TABLE', x: 0.0, color: '#38bdf8' },
-      { id: 'toggle_place', label: 'MOVE TABLE', x: 0.17, color: '#f59e0b' },
+      { id: 'race_action', label: 'RESTART', x: -0.225, w: 0.086, color: '#22c55e' },
+      { id: 'toggle_mode', label: 'MODE: RACE', x: -0.132, w: 0.094, color: '#a855f7' },
+      { id: 'toggle_steer', label: 'STEER: TABLE', x: -0.032, w: 0.100, color: '#38bdf8' },
+      { id: 'toggle_place', label: 'MOVE TABLE', x: 0.072, w: 0.100, color: '#f59e0b' },
+      { id: 'scale_down', label: '- SIZE', x: 0.162, w: 0.072, color: '#f43f5e' },
+      { id: 'scale_up', label: '+ SIZE', x: 0.238, w: 0.072, color: '#10b981' },
     ];
     for (const def of btnDefs) {
       const btn = this._makeButton(def);
@@ -180,7 +183,7 @@ export class TabletopHud3D {
     tex.colorSpace = THREE.SRGBColorSpace;
 
     const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.15, 0.042),
+      new THREE.PlaneGeometry(def.w || 0.092, 0.036),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide })
     );
     mesh.position.set(def.x, 0, 0);
@@ -201,7 +204,7 @@ export class TabletopHud3D {
     ctx.lineWidth = hovered ? 5 : 3.5;
     ctx.stroke();
 
-    ctx.font = '800 24px system-ui, -apple-system, sans-serif';
+    ctx.font = '800 28px system-ui, -apple-system, sans-serif';
     ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -241,6 +244,9 @@ export class TabletopHud3D {
 
   update(state) {
     const {
+      gameMode = 'race',
+      battleTimer = 150,
+      mapScale = 1,
       racePhase,
       countdownVal,
       localKart,
@@ -253,21 +259,28 @@ export class TabletopHud3D {
       totalLaps,
     } = state;
 
+    this.setButtonLabel('toggle_mode', gameMode === 'battle' ? 'MODE: BATTLE' : 'MODE: RACE');
     this.setButtonLabel('toggle_steer', steerMode === 'table' ? 'STEER: TABLE' : 'STEER: KART');
     this.setButtonLabel('toggle_place', placementMode ? 'LOCK TABLE' : 'MOVE TABLE');
-    this.setButtonLabel('race_action', racePhase === 'finished' ? 'RACE AGAIN' : 'RESTART');
+    this.setButtonLabel('race_action', racePhase === 'finished' ? 'PLAY AGAIN' : 'RESTART');
 
     const rouletteIdx = localKart?.rouletteTimer > 0 ? Math.floor(localKart.rouletteTimer * 12) % 7 : -1;
     const itemShown = localKart?.trailingItem || localKart?.item || (rouletteIdx >= 0
       ? ['green_shell', 'red_shell', 'banana', 'mushroom', 'star', 'blue_shell', 'lightning'][rouletteIdx]
       : null);
 
+    const bSec = Math.max(0, Math.ceil(battleTimer || 0));
     const sig = JSON.stringify({
+      gameMode,
+      bSec,
+      scalePct: Math.round(mapScale * 100),
       racePhase,
       cd: Math.ceil(countdownVal || 0),
       lap: localKart?.lap,
       place: localKart?.place,
       coins: localKart?.coins,
+      balloons: localKart?.balloons,
+      hits: localKart?.hits,
       itemShown,
       trailing: !!localKart?.trailingItem,
       rouletteIdx,
@@ -275,7 +288,7 @@ export class TabletopHud3D {
       sideLabel,
       placementMode,
       roomCode,
-      ranks: rankedKarts.map((k) => `${k.id}:${k.lap}:${k.finished ? 1 : 0}`),
+      ranks: rankedKarts.map((k) => `${k.id}:${k.lap}:${k.balloons}:${k.hits}:${k.finished ? 1 : 0}`),
     });
     if (sig === this._lastSig) return;
     this._lastSig = sig;
@@ -283,9 +296,9 @@ export class TabletopHud3D {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, 1024, 264);
 
-    // --- Left Card: LAP + Place / Countdown ---
+    // --- Left Card: Mode / Lap / Timer / Balloons ---
     ctx.fillStyle = 'rgba(10, 16, 30, 0.84)';
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.strokeStyle = gameMode === 'battle' ? 'rgba(244, 114, 182, 0.72)' : 'rgba(56, 189, 248, 0.65)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.roundRect(14, 18, 290, 228, 22);
@@ -294,12 +307,20 @@ export class TabletopHud3D {
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '800 22px system-ui, sans-serif';
-    ctx.fillText(`LAP ${Math.min(totalLaps, (localKart?.lap || 1))}/${totalLaps}`, 38, 62);
+    ctx.font = '800 20px system-ui, sans-serif';
+    ctx.fillText(
+      gameMode === 'battle'
+        ? 'BALLOON BATTLE'
+        : `LAP ${Math.min(totalLaps, (localKart?.lap || 1))}/${totalLaps}`,
+      34,
+      58
+    );
 
     ctx.fillStyle = '#38bdf8';
-    ctx.font = '700 18px system-ui, sans-serif';
-    ctx.fillText(isMultiplayer ? `ROOM ${roomCode}` : 'SOLO GP', 190, 62);
+    ctx.font = '700 17px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(isMultiplayer ? `RM ${roomCode}` : `${Math.round(mapScale * 100)}%`, 288, 58);
+    ctx.textAlign = 'left';
 
     if (racePhase === 'countdown') {
       const cdNum = Math.ceil(countdownVal);
@@ -308,6 +329,40 @@ export class TabletopHud3D {
       ctx.font = '900 92px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(cdText, 159, 166);
+    } else if (gameMode === 'battle') {
+      if (racePhase === 'finished') {
+        const winner = rankedKarts[0];
+        const won = winner && localKart && winner.id === localKart.id;
+        ctx.fillStyle = won ? '#fde047' : '#f8fafc';
+        ctx.font = '900 44px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(won ? 'VICTORY!' : `${ordinal(localKart?.place || 1)}!`, 159, 134);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '700 20px system-ui, sans-serif';
+        ctx.fillText(`${winner?.displayName || ''} WINS`, 159, 178);
+      } else {
+        const mins = Math.floor(bSec / 60);
+        const secs = String(bSec % 60).padStart(2, '0');
+        ctx.fillStyle = bSec <= 15 ? '#f87171' : '#f8fafc';
+        ctx.font = '900 66px system-ui, sans-serif';
+        ctx.fillText(`${mins}:${secs}`, 34, 148);
+
+        // Draw 3 Balloon pips + KO count
+        const bCount = localKart?.balloons ?? 3;
+        for (let b = 0; b < 3; b++) {
+          ctx.fillStyle = b < bCount ? (localKart?.colorCss || '#ef4444') : 'rgba(148,163,184,0.22)';
+          ctx.beginPath();
+          ctx.arc(48 + b * 28, 180, 10, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#fde047';
+        ctx.font = '800 20px system-ui, sans-serif';
+        ctx.fillText(`KO ${localKart?.hits || 0}`, 142, 187);
+
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = '700 17px system-ui, sans-serif';
+        ctx.fillText(`BAR: ${sideLabel}`, 34, 222);
+      }
     } else if (localKart?.finished) {
       ctx.fillStyle = '#fde047';
       ctx.font = '900 58px system-ui, sans-serif';
@@ -322,7 +377,6 @@ export class TabletopHud3D {
       ctx.textAlign = 'left';
       ctx.fillText(ordinal(localKart?.place || 1), 38, 158);
 
-      // Coins & active side pill
       ctx.fillStyle = '#facc15';
       ctx.font = '800 24px system-ui, sans-serif';
       ctx.fillText(`● ${localKart?.coins || 0}`, 38, 214);
@@ -397,10 +451,26 @@ export class TabletopHud3D {
       ctx.font = isMe ? '900 21px system-ui, sans-serif' : '700 20px system-ui, sans-serif';
       ctx.fillText(k.displayName, 694, y);
 
-      ctx.textAlign = 'right';
-      ctx.fillStyle = k.finished ? '#4ade80' : '#94a3b8';
-      ctx.font = '700 18px system-ui, sans-serif';
-      ctx.fillText(k.finished ? 'FIN' : `L${Math.min(totalLaps, k.lap)}`, 984, y);
+      if (gameMode === 'battle') {
+        if (k.eliminated) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#f87171';
+          ctx.font = '800 18px system-ui, sans-serif';
+          ctx.fillText('OUT', 984, y);
+        } else {
+          for (let b = 0; b < 3; b++) {
+            ctx.fillStyle = b < k.balloons ? k.colorCss : 'rgba(148,163,184,0.22)';
+            ctx.beginPath();
+            ctx.arc(926 + b * 22, y - 6, 7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = k.finished ? '#4ade80' : '#94a3b8';
+        ctx.font = '700 18px system-ui, sans-serif';
+        ctx.fillText(k.finished ? 'FIN' : `L${Math.min(totalLaps, k.lap)}`, 984, y);
+      }
       ctx.textAlign = 'left';
     }
 

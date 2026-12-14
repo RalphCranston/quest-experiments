@@ -398,6 +398,17 @@ def build_boost_pad():
     export_joined_glb("boost_pad.glb", metallic=0.45, roughness=0.32, bake_ao=False)
 
 
+def build_balloon():
+    clear_scene()
+    white = (0.98, 0.98, 0.99, 1.0)
+    string_col = (0.88, 0.88, 0.92, 1.0)
+    # Pear-shaped balloon + tied knot + thin string
+    add_sphere("Bulb", 0.0052, 0.0064, 0.0052, (0, 0.017, 0), seg=14, col=white)
+    add_cyl("Knot", 0.0014, 0.0008, 0.0024, (0, 0.010, 0), seg=8, col=white)
+    add_cyl("String", 0.0003, 0.0003, 0.010, (0, 0.005, 0), seg=6, col=string_col)
+    export_joined_glb("balloon.glb", metallic=0.05, roughness=0.22, bake_ao=False)
+
+
 def main():
     build_castle_tower()
     build_grandstand()
@@ -414,6 +425,7 @@ def main():
     build_banana()
     build_star()
     build_boost_pad()
+    build_balloon()
 
 
 if __name__ == "__main__":

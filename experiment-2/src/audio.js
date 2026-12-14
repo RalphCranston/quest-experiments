@@ -179,6 +179,11 @@ class SoundEngine {
     this._tone(180, 0.28, 'sawtooth', 0.22, 55);
   }
 
+  balloonPop() {
+    this._noise(0.14, 1800, 0.28);
+    this._tone(520, 0.11, 'sine', 0.24, 150);
+  }
+
   bananaDrop() {
     this._tone(320, 0.09, 'sine', 0.14, 210);
   }

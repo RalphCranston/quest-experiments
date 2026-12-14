@@ -57,6 +57,18 @@ export const ITEM_TYPES = [
   'lightning',
 ];
 
+export const BATTLE_DURATION = 150; // 2:30 Balloon Battle match
+
+export const BATTLE_ITEM_WEIGHTS = {
+  green_shell: 32,
+  red_shell: 32,
+  blue_shell: 6,
+  banana: 14,
+  mushroom: 10,
+  star: 4,
+  lightning: 2,
+};
+
 export const ITEM_WEIGHTS_BY_RANK = {
   1: { green_shell: 32, red_shell: 8,  blue_shell: 0,  banana: 48, mushroom: 12, star: 0,  lightning: 0 },
   2: { green_shell: 28, red_shell: 28, blue_shell: 0,  banana: 24, mushroom: 20, star: 0,  lightning: 0 },

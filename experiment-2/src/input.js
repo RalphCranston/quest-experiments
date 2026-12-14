@@ -33,10 +33,14 @@ export class InputManager {
   sample(xrSession, steerMode = 'table') {
     let sx = 0;
     let sy = 0;
+    let rx = 0;
+    let ry = 0;
     let gas = 0;
     let brake = 0;
     let drift = false;
     let fireHeld = false;
+    let scaleDelta = 0;
+    let yawDelta = 0;
     let steerToggleBtn = false;
     let placeToggleBtn = false;
     let restartBtn = false;
@@ -64,6 +68,11 @@ export class InputManager {
     if (this.keys.has('KeyF') || this.keys.has('KeyE') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) {
       fireHeld = true;
     }
+    if (this.keys.has('Equal') || this.keys.has('NumpadAdd')) scaleDelta += 1;
+    if (this.keys.has('Minus') || this.keys.has('NumpadSubtract')) scaleDelta -= 1;
+    if (this.keys.has('KeyQ')) scaleDelta -= 1;
+    if (this.keys.has('KeyZ')) yawDelta += 1;
+    if (this.keys.has('KeyX')) yawDelta -= 1;
     if (this.keys.has('KeyC')) steerToggleBtn = true;
     if (this.keys.has('KeyT')) placeToggleBtn = true;
     if (this.keys.has('KeyR')) restartBtn = true;
@@ -102,18 +111,18 @@ export class InputManager {
           }
           // B button = toggle Steering Mode
           if (gp.buttons[5]?.pressed) steerToggleBtn = true;
-          // Right stick fallback if left stick idle
-          const rx = this._deadzone(axX);
-          const ry = this._deadzone(-axY);
-          if (Math.hypot(sx, sy) < 0.15 && Math.hypot(rx, ry) > 0.2) {
-            sx = rx;
-            sy = ry;
+          // Separate Right Stick tracking for Move/Scale Table mode
+          const rStickX = this._deadzone(axX);
+          const rStickY = this._deadzone(-axY);
+          if (Math.hypot(rStickX, rStickY) > Math.hypot(rx, ry)) {
+            rx = rStickX;
+            ry = rStickY;
           }
         }
       }
     }
 
-    // 3. Standard Bluetooth Gamepads (e.g., Xbox / PS / Switch Pro paired to Quest or Mac)
+    // 3. Standard Bluetooth Gamepads (Xbox / PS / Switch Pro)
     if (typeof navigator !== 'undefined' && navigator.getGamepads) {
       const pads = navigator.getGamepads();
       for (const pad of pads) {
@@ -123,6 +132,12 @@ export class InputManager {
         if (Math.hypot(px, py) > Math.hypot(sx, sy)) {
           sx = px;
           sy = py;
+        }
+        const prx = this._deadzone(pad.axes[2] || 0);
+        const pry = this._deadzone(-(pad.axes[3] || 0));
+        if (Math.hypot(prx, pry) > Math.hypot(rx, ry)) {
+          rx = prx;
+          ry = pry;
         }
         const rt = pad.buttons[7]?.value || 0;
         const lt = pad.buttons[6]?.value || 0;
@@ -135,7 +150,6 @@ export class InputManager {
       }
     }
 
-    // Normalize stick vector length <= 1
     const mag = Math.hypot(sx, sy);
     if (mag > 1) {
       sx /= mag;
@@ -158,6 +172,8 @@ export class InputManager {
     return {
       sx,
       sy,
+      rx,
+      ry,
       gas,
       brake,
       drift,
@@ -165,6 +181,8 @@ export class InputManager {
       fireHeld,
       fireJustPressed,
       fireJustReleased,
+      scaleDelta: Math.max(-1, Math.min(1, scaleDelta)),
+      yawDelta: Math.max(-1, Math.min(1, yawDelta)),
       steerModeToggled,
       placeModeToggled,
       restartPressed,

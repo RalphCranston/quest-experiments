@@ -139,3 +139,111 @@ export function computeAiControl(kart, allKarts, track, scenery, items, racePhas
     fireJustReleased,
   };
 }
+
+export function computeBattleAiControl(kart, allKarts, arena, items, racePhase, countdownVal) {
+  if (kart.eliminated || racePhase !== 'racing') {
+    const wantsRocket = racePhase === 'countdown' && kart.slotIndex % 2 === 0 && countdownVal < 0.85;
+    return { steerMode: 'kart', sx: 0, gas: wantsRocket ? 1 : 0, brake: 0, drift: false };
+  }
+
+  kart.aiSpeedMult = 0.94 + (kart.slotIndex % 3) * 0.03;
+
+  // Choose target: nearest active ? box when empty, else nearest living rival
+  let tx = 0;
+  let tz = 0;
+  let foundTarget = false;
+
+  if (!kart.item && !kart.trailingItem) {
+    let bestScore = Infinity;
+    for (const box of arena.itemBoxes) {
+      if (!box.active) continue;
+      const dy = Math.abs(box.pos.y - kart.y);
+      const d = Math.hypot(box.pos.x - kart.x, box.pos.z - kart.z) + dy * 3.5;
+      if (d < bestScore) {
+        bestScore = d;
+        tx = box.pos.x;
+        tz = box.pos.z;
+        foundTarget = true;
+      }
+    }
+  }
+
+  if (!foundTarget) {
+    let bestDist = Infinity;
+    for (const other of allKarts) {
+      if (other.id === kart.id || other.eliminated) continue;
+      const d = Math.hypot(other.x - kart.x, other.z - kart.z);
+      if (d < bestDist) {
+        bestDist = d;
+        tx = other.x;
+        tz = other.z;
+        foundTarget = true;
+      }
+    }
+  }
+
+  // Forward whisker obstacle avoidance against arena walls, forts & barriers
+  const fwdX = -Math.sin(kart.heading);
+  const fwdZ = -Math.cos(kart.heading);
+  const probeDist = 0.085;
+  const hitCenter = arena.resolveWalls(kart.x + fwdX * probeDist, kart.z + fwdZ * probeDist, kart.y, 0.015).hitWall;
+
+  let desiredHeading = Math.atan2(-(tx - kart.x), -(tz - kart.z));
+  if (hitCenter) {
+    const leftH = kart.heading + 0.75;
+    const rightH = kart.heading - 0.75;
+    const lHit = arena.resolveWalls(kart.x - Math.sin(leftH) * probeDist, kart.z - Math.cos(leftH) * probeDist, kart.y, 0.015).hitWall;
+    const rHit = arena.resolveWalls(kart.x - Math.sin(rightH) * probeDist, kart.z - Math.cos(rightH) * probeDist, kart.y, 0.015).hitWall;
+    if (!lHit && rHit) desiredHeading = leftH;
+    else if (!rHit && lHit) desiredHeading = rightH;
+    else desiredHeading = kart.heading + (kart.slotIndex % 2 === 0 ? 1.15 : -1.15);
+  }
+
+  const headingErr = wrapAngle(desiredHeading - kart.heading);
+  const sx = THREE.MathUtils.clamp(-headingErr / 0.55, -1, 1);
+  const wantsDrift = !hitCenter && Math.abs(headingErr) > 0.48 && kart.speed > 0.14;
+
+  // Smart battle item usage
+  let fireJustPressed = false;
+  let fireJustReleased = false;
+  if (kart.trailingItem) {
+    fireJustReleased = true;
+  } else if (kart.item) {
+    if (kart.item === 'star' || kart.item === 'lightning' || kart.item === 'red_shell' || kart.item === 'blue_shell') {
+      fireJustPressed = true;
+    } else if (kart.item === 'mushroom') {
+      if (!hitCenter && Math.abs(headingErr) < 0.35) fireJustPressed = true;
+    } else if (kart.item === 'green_shell') {
+      for (const other of allKarts) {
+        if (other.id === kart.id || other.eliminated) continue;
+        const dx = other.x - kart.x;
+        const dz = other.z - kart.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.52 && (dx * fwdX + dz * fwdZ) / (d || 1) > 0.88) {
+          fireJustPressed = true;
+          break;
+        }
+      }
+    } else if (kart.item === 'banana') {
+      for (const other of allKarts) {
+        if (other.id === kart.id || other.eliminated) continue;
+        if (Math.hypot(other.x - kart.x, other.z - kart.z) < 0.18) {
+          fireJustPressed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    steerMode: 'kart',
+    sx,
+    gas: 1,
+    brake: 0,
+    drift: wantsDrift,
+    hopJustPressed: false,
+    fireHeld: false,
+    fireJustPressed,
+    fireJustReleased,
+  };
+}

@@ -186,6 +186,36 @@ export function createKartVisual(racerCfg) {
   overheadItem.group.position.set(0, 0.027, 0);
   root.add(overheadItem.group);
 
+  // 3 Floating Blender Balloons behind the seat (for Balloon Battle mode)
+  const balloonGroup = new THREE.Group();
+  balloonGroup.position.set(0, 0.014, 0.011);
+  bodyGroup.add(balloonGroup);
+  const balloons = [];
+  const bConfigs = [
+    { rx: -0.0045, rz: 0.002, tiltZ: 0.24, tiltX: 0.14, color: racerCfg.colorHex },
+    { rx: 0.000, rz: 0.004, tiltZ: 0.0, tiltX: 0.20, color: 0xfef08a },
+    { rx: 0.0045, rz: 0.002, tiltZ: -0.24, tiltX: 0.14, color: 0x38bdf8 },
+  ];
+  for (const bc of bConfigs) {
+    const bModel = cloneModel('balloon');
+    bModel.scale.setScalar(0.85);
+    const bColor = new THREE.Color(bc.color);
+    bModel.traverse((o) => {
+      if (o.isMesh) {
+        o.material = new THREE.MeshStandardMaterial({
+          color: bColor,
+          roughness: 0.18,
+          metalness: 0.08,
+        });
+      }
+    });
+    bModel.position.set(bc.rx, 0, bc.rz);
+    bModel.rotation.set(bc.tiltX, 0, bc.tiltZ);
+    balloonGroup.add(bModel);
+    balloons.push({ mesh: bModel, baseRotX: bc.tiltX, baseRotZ: bc.tiltZ });
+  }
+  balloonGroup.visible = false;
+
   // Blue shell warning ring
   const warningRing = new THREE.Mesh(
     new THREE.TorusGeometry(0.016, 0.0016, 6, 20),
@@ -212,6 +242,8 @@ export function createKartVisual(racerCfg) {
     badge,
     trailVisual,
     overheadItem,
+    balloonGroup,
+    balloons,
     warningRing,
   };
 }
@@ -226,9 +258,12 @@ function updateItemDisplay(display, itemType) {
   display.group.visible = any;
 }
 
-export function syncKartVisual(vis, state, camera, elapsed, dt) {
+export function syncKartVisual(vis, state, camera, elapsed, dt, gameMode = 'race') {
   vis.root.position.set(state.x, state.y, state.z);
   vis.root.rotation.y = state.heading;
+
+  // Eliminated battle karts stay hidden or ghostly
+  vis.root.visible = !(gameMode === 'battle' && state.eliminated);
 
   const targetScale = state.shrunkTimer > 0 ? 0.64 : 1.0;
   const curS = vis.root.scale.x;
@@ -291,6 +326,20 @@ export function syncKartVisual(vis, state, camera, elapsed, dt) {
   vis.warningRing.visible = !!state.blueTargeted;
   if (vis.warningRing.visible) {
     vis.warningRing.scale.setScalar(1.0 + 0.2 * Math.sin(elapsed * 18));
+  }
+
+  // Balloons sway with turning & speed in Balloon Battle mode
+  vis.balloonGroup.visible = gameMode === 'battle' && !state.eliminated;
+  if (vis.balloonGroup.visible) {
+    const spdNorm = Math.min(1, Math.abs(state.speed || 0) / 0.28);
+    for (let i = 0; i < vis.balloons.length; i++) {
+      const b = vis.balloons[i];
+      b.mesh.visible = i < (state.balloons ?? 3);
+      if (b.mesh.visible) {
+        b.mesh.rotation.x = b.baseRotX + spdNorm * 0.28 + Math.sin(elapsed * 5.0 + i * 1.4) * 0.08;
+        b.mesh.rotation.z = b.baseRotZ - (state.steerVisual || 0) * 0.25 + Math.cos(elapsed * 4.2 + i) * 0.06;
+      }
+    }
   }
 
   vis.badge.visible = !!state.isHuman;

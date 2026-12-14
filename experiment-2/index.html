@@ -180,6 +180,14 @@
       </div>
 
       <div class="section">
+        <div class="sec-label">Game Mode</div>
+        <div class="btn-row">
+          <button id="btn-mode-race" class="active">Grand Prix Race</button>
+          <button id="btn-mode-battle">Balloon Battle</button>
+        </div>
+      </div>
+
+      <div class="section">
         <div class="sec-label">Launch Mode</div>
         <div class="btn-row">
           <button id="btn-ar" class="primary" disabled>Enter AR</button>
@@ -187,6 +195,15 @@
           <button id="btn-desktop" class="accent">Play Table</button>
         </div>
         <div id="status">Checking WebXR support…</div>
+      </div>
+
+      <div class="section">
+        <div class="sec-label">Map Scale (<span id="scale-val">100%</span>)</div>
+        <div class="btn-row" style="align-items:center;">
+          <button id="btn-scale-down" style="flex:0 0 48px;">-</button>
+          <input id="scale-slider" type="range" min="45" max="200" value="100" style="flex:1;accent-color:#38bdf8;" />
+          <button id="btn-scale-up" style="flex:0 0 48px;">+</button>
+        </div>
       </div>
 
       <div class="section">
@@ -220,6 +237,7 @@
         </div>
         <div class="guide">
           <b>Walk-Around Bar:</b> The subtle cyan bar glows on your side of the table—Left/Right always match your view.<br />
+          <b>Scale Map:</b> Press <b>- / +</b> keys, use <b>- SIZE / + SIZE</b> on the 3D HUD, or push <b>Right Stick Up/Down</b> in Move Table mode.<br />
           <b>Desktop:</b> Right-drag to walk around table · <b>WASD/Arrows</b> drive · <b>Space</b> hop/drift · <b>F</b> item · <b>C</b> steer mode · <b>R</b> restart<br />
           <b>Quest / Pad:</b> Left Stick steer · <b>RT</b> gas · <b>Grip/A/RB</b> hop/drift · <b>LT/X/LB</b> item (hold to trail) · <b>Y</b> move table
         </div>

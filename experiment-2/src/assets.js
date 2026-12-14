@@ -2,7 +2,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const MODEL_NAMES = [
   'meadow_track',
+  'battle_arena',
   'kart',
+  'balloon',
   'castle_tower',
   'grandstand',
   'start_gantry',

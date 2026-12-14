@@ -2,16 +2,24 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-import { TABLE_W, TABLE_D, RACERS, TOTAL_LAPS } from './config.js';
+import { TABLE_W, TABLE_D, RACERS, TOTAL_LAPS, BATTLE_DURATION } from './config.js';
 import { preloadAllAssets } from './assets.js';
 import { TrackModel } from './track.js';
 import { SceneryManager } from './scenery.js';
+import { BattleArena } from './battleArena.js';
 import { TableOrientation } from './tableOrientation.js';
 import { ParticleSystem } from './particles.js';
 import { createKartVisual, syncKartVisual } from './karts.js';
-import { createKartState, resetKartState, stepKart, resolveKartCollisions, updateDrafting } from './kartPhysics.js';
+import {
+  createKartState,
+  resetKartState,
+  stepKart,
+  stepKartBattle,
+  resolveKartCollisions,
+  updateDrafting,
+} from './kartPhysics.js';
 import { ItemManager } from './items.js';
-import { computeAiControl } from './ai.js';
+import { computeAiControl, computeBattleAiControl } from './ai.js';
 import { TabletopHud3D } from './hud3d.js';
 import { InputManager } from './input.js';
 import { NetworkManager } from './network.js';
@@ -40,6 +48,12 @@ const slotEls = [1, 2, 3, 4].map((id) => document.getElementById(`slot-${id}`));
 
 const btnSteerTable = document.getElementById('btn-steer-table');
 const btnSteerKart = document.getElementById('btn-steer-kart');
+const btnModeRace = document.getElementById('btn-mode-race');
+const btnModeBattle = document.getElementById('btn-mode-battle');
+const btnScaleDown = document.getElementById('btn-scale-down');
+const btnScaleUp = document.getElementById('btn-scale-up');
+const scaleSlider = document.getElementById('scale-slider');
+const scaleValEl = document.getElementById('scale-val');
 
 // ============================================================================
 // Renderer, Scene, Camera & Desktop OrbitControls
@@ -130,13 +144,22 @@ scene.add(trackRoot);
 
 await preloadAllAssets();
 
-const track = new TrackModel(trackRoot);
-const scenery = new SceneryManager(trackRoot, track);
+const raceGroup = new THREE.Group();
+trackRoot.add(raceGroup);
+const battleGroup = new THREE.Group();
+battleGroup.visible = false;
+trackRoot.add(battleGroup);
+
+const track = new TrackModel(raceGroup);
+const scenery = new SceneryManager(raceGroup, track);
+const battleArena = new BattleArena(battleGroup);
 const particles = new ParticleSystem(trackRoot, 180);
 const hud3d = new TabletopHud3D(trackRoot);
 const input = new InputManager();
 const network = new NetworkManager();
 
+let gameMode = 'race'; // 'race' | 'battle'
+let mapScale = 1.0;
 let steerMode = 'table'; // 'table' (walk-around glowing bar) | 'kart' (classic RC)
 let placementMode = false;
 let currentSession = null;
@@ -202,6 +225,9 @@ function handleFx(kind, payload = {}) {
     case 'hit':
       sound.hit();
       break;
+    case 'balloonPop':
+      sound.balloonPop();
+      break;
     case 'star':
       if (payload.kartId === network.playerId) sound.starPower();
       break;
@@ -254,26 +280,49 @@ let racePhase = 'countdown'; // 'countdown' | 'racing' | 'finished'
 let countdownVal = 3.2;
 let lastCountdownInt = 4;
 let raceTime = 0;
+let battleTimer = BATTLE_DURATION;
 let finishCounter = 0;
 const guestInputs = new Map(); // playerId -> latest normalized input packet
+
+function setMapScale(nextScale) {
+  mapScale = THREE.MathUtils.clamp(nextScale, 0.45, 2.0);
+  trackRoot.scale.setScalar(mapScale);
+  const pct = Math.round(mapScale * 100);
+  if (scaleSlider) scaleSlider.value = String(pct);
+  if (scaleValEl) scaleValEl.textContent = `${pct}%`;
+}
+
+function setGameMode(nextMode, restart = true) {
+  gameMode = nextMode === 'battle' ? 'battle' : 'race';
+  raceGroup.visible = gameMode === 'race';
+  battleGroup.visible = gameMode === 'battle';
+  btnModeRace.classList.toggle('active', gameMode === 'race');
+  btnModeBattle.classList.toggle('active', gameMode === 'battle');
+  if (restart && network.isHost) {
+    startRace(true);
+  }
+}
 
 function startRace(broadcastIfHost = true) {
   racePhase = 'countdown';
   countdownVal = 3.2;
   lastCountdownInt = 4;
   raceTime = 0;
+  battleTimer = BATTLE_DURATION;
   finishCounter = 0;
 
   scenery.resetPickups();
+  battleArena.resetPickups();
   items.clearAll();
   refreshHumanFlags();
+  const provider = gameMode === 'battle' ? battleArena : track;
   for (const k of karts) {
-    resetKartState(k, track);
+    resetKartState(k, provider, gameMode);
   }
   scenery.setCountdownLights('countdown', countdownVal);
 
   if (broadcastIfHost && network.isHost && network.isMultiplayer) {
-    network.broadcast({ type: 'race_event', action: 'start' });
+    network.broadcast({ type: 'race_event', action: 'start', mode: gameMode });
   }
 }
 
@@ -298,10 +347,21 @@ function handleHudAction(actionId) {
     } else {
       network.sendToHost({ type: 'rematch' });
     }
+  } else if (actionId === 'toggle_mode') {
+    if (network.isHost) {
+      sound.uiClick();
+      setGameMode(gameMode === 'race' ? 'battle' : 'race', true);
+    }
   } else if (actionId === 'toggle_steer') {
     setSteerMode(steerMode === 'table' ? 'kart' : 'table');
   } else if (actionId === 'toggle_place') {
     setPlacementMode(!placementMode);
+  } else if (actionId === 'scale_down') {
+    sound.uiClick();
+    setMapScale(mapScale - 0.12);
+  } else if (actionId === 'scale_up') {
+    sound.uiClick();
+    setMapScale(mapScale + 0.12);
   }
 }
 
@@ -355,6 +415,7 @@ network.onFx = (msg) => {
 
 network.onRaceEvent = (msg) => {
   if (msg.action === 'start') {
+    if (msg.mode) setGameMode(msg.mode, false);
     startRace(false);
   } else if (msg.type === 'rematch' && network.isHost) {
     startRace(true);
@@ -365,9 +426,11 @@ network.onRaceEvent = (msg) => {
 const guestKartTargets = karts.map((k) => ({ x: k.x, y: k.y, z: k.z, heading: k.heading }));
 network.onStateSnapshot = (snap) => {
   if (network.isHost) return;
+  if (snap.mode && snap.mode !== gameMode) setGameMode(snap.mode, false);
   racePhase = snap.phase;
   countdownVal = snap.cd;
   raceTime = snap.rt;
+  if (snap.bt !== undefined) battleTimer = snap.bt;
   scenery.setCountdownLights(racePhase, countdownVal);
 
   if (Array.isArray(snap.karts)) {
@@ -394,23 +457,28 @@ network.onStateSnapshot = (snap) => {
       k.spinTimer = (row[11] & 64) ? 0.5 : 0;
       k.finished = Boolean(row[11] & 128);
       k.blueTargeted = Boolean(row[11] & 256);
+      k.eliminated = Boolean(row[11] & 512);
+      if (row[13] !== undefined) k.balloons = row[13];
+      if (row[14] !== undefined) k.hits = row[14];
     }
   }
 
   items.applySnapshot(snap.items || []);
 
+  const boxList = gameMode === 'battle' ? battleArena.itemBoxes : scenery.itemBoxes;
+  const coinList = gameMode === 'battle' ? battleArena.coins : scenery.coins;
   if (Array.isArray(snap.boxes)) {
-    for (let i = 0; i < snap.boxes.length && i < scenery.itemBoxes.length; i++) {
+    for (let i = 0; i < snap.boxes.length && i < boxList.length; i++) {
       const act = Boolean(snap.boxes[i]);
-      scenery.itemBoxes[i].active = act;
-      scenery.itemBoxes[i].mesh.visible = act;
+      boxList[i].active = act;
+      boxList[i].mesh.visible = act;
     }
   }
   if (Array.isArray(snap.coins)) {
-    for (let i = 0; i < snap.coins.length && i < scenery.coins.length; i++) {
+    for (let i = 0; i < snap.coins.length && i < coinList.length; i++) {
       const act = Boolean(snap.coins[i]);
-      scenery.coins[i].active = act;
-      scenery.coins[i].mesh.visible = act;
+      coinList[i].active = act;
+      coinList[i].mesh.visible = act;
     }
   }
 };
@@ -472,6 +540,11 @@ btnConnect.addEventListener('click', async () => {
 
 btnSteerTable.addEventListener('click', () => setSteerMode('table'));
 btnSteerKart.addEventListener('click', () => setSteerMode('kart'));
+btnModeRace.addEventListener('click', () => { sound.unlock(); setGameMode('race', true); });
+btnModeBattle.addEventListener('click', () => { sound.unlock(); setGameMode('battle', true); });
+btnScaleDown.addEventListener('click', () => { sound.unlock(); setMapScale(mapScale - 0.12); });
+btnScaleUp.addEventListener('click', () => { sound.unlock(); setMapScale(mapScale + 0.12); });
+scaleSlider.addEventListener('input', () => setMapScale(Number(scaleSlider.value) / 100));
 
 function placeTrackInFrontOfUser(xrCam) {
   const c = xrCam.cameras?.[0] || xrCam;
@@ -624,6 +697,12 @@ let snapshotAcc = 0;
 
 function updateRankings() {
   const sorted = [...karts].sort((a, b) => {
+    if (gameMode === 'battle') {
+      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+      if (b.balloons !== a.balloons) return b.balloons - a.balloons;
+      if (b.hits !== a.hits) return b.hits - a.hits;
+      return b.coins - a.coins;
+    }
     if (a.finished && b.finished) return a.finishPlace - b.finishPlace;
     if (a.finished) return -1;
     if (b.finished) return 1;
@@ -652,21 +731,22 @@ function buildInputForLocal(rawIn) {
 }
 
 function handleTablePlacement(rawIn, dt) {
-  // Move/rotate/scale trackRoot when placementMode is active
-  const basis = tableOrientation.getActiveBasis();
+  // Move X/Y/Z, rotate Y, and cleanly scale BOTH up and down (0.45x .. 2.00x)
   const moveSpd = 0.45 * dt;
   const dir = tableOrientation.mapStickToTable(rawIn.sx, rawIn.sy);
   trackRoot.position.x += dir.x * moveSpd;
   trackRoot.position.z += dir.z * moveSpd;
   if (rawIn.gas > 0.2) trackRoot.position.y += 0.25 * dt;
   if (rawIn.brake > 0.2) trackRoot.position.y = Math.max(0.35, trackRoot.position.y - 0.25 * dt);
-  if (rawIn.drift) trackRoot.rotation.y += 1.1 * dt;
-  if (rawIn.fireHeld) {
-    const nextS = THREE.MathUtils.clamp(trackRoot.scale.x + 0.45 * dt, 0.6, 1.8);
-    trackRoot.scale.setScalar(nextS);
+
+  const yawInput = (rawIn.drift ? 1 : 0) + (rawIn.yawDelta || 0) - (rawIn.rx || 0);
+  if (Math.abs(yawInput) > 0.1) trackRoot.rotation.y += yawInput * 1.1 * dt;
+
+  // Bidirectional scaling via Right Stick Y (Quest/Gamepad) or +/-/Q/E keys
+  const scaleInput = (rawIn.ry || 0) + (rawIn.scaleDelta || 0) + (rawIn.fireHeld ? 0.65 : 0);
+  if (Math.abs(scaleInput) > 0.12) {
+    setMapScale(mapScale + scaleInput * 0.55 * dt);
   }
-  // Keep basis ref used cleanly
-  void basis;
 }
 
 window.addEventListener('resize', () => {
@@ -718,6 +798,9 @@ renderer.setAnimationLoop(() => {
 
   if (placementMode) {
     handleTablePlacement(rawIn, dt);
+  } else if (rawIn.scaleDelta !== 0) {
+    // Allow quick bidirectional scaling anytime with - / + keys
+    setMapScale(mapScale + rawIn.scaleDelta * 0.55 * dt);
   }
 
   const localCtrl = placementMode
@@ -744,6 +827,9 @@ renderer.setAnimationLoop(() => {
         }
       } else if (racePhase === 'racing') {
         raceTime += FIXED_DT;
+        if (gameMode === 'battle') {
+          battleTimer = Math.max(0, battleTimer - FIXED_DT);
+        }
       }
 
       for (let i = 0; i < karts.length; i++) {
@@ -762,11 +848,13 @@ renderer.setAnimationLoop(() => {
             ctrl = { steerMode: 'kart', sx: 0, gas: 0, brake: 0, drift: false };
           }
         } else {
-          ctrl = computeAiControl(k, karts, track, scenery, items, racePhase, countdownVal);
+          ctrl = gameMode === 'battle'
+            ? computeBattleAiControl(k, karts, battleArena, items, racePhase, countdownVal)
+            : computeAiControl(k, karts, track, scenery, items, racePhase, countdownVal);
         }
 
         const prevFinished = k.finished;
-        stepKart(k, ctrl, track, scenery, particles, FIXED_DT, racePhase, countdownVal, (ev, data) => {
+        const onKartEvent = (ev, data) => {
           emitFx(ev, {
             kartId: data.kart?.id,
             tier: data.tier,
@@ -774,26 +862,43 @@ renderer.setAnimationLoop(() => {
             isFinal: data.isFinal,
             place: data.kart?.finishPlace || data.kart?.place,
           });
-        });
-        if (!prevFinished && k.finished) {
-          finishCounter += 1;
-          k.finishPlace = finishCounter;
-          k.finishTime = raceTime;
+        };
+
+        if (gameMode === 'battle') {
+          stepKartBattle(k, ctrl, battleArena, particles, FIXED_DT, racePhase, onKartEvent);
+        } else {
+          stepKart(k, ctrl, track, scenery, particles, FIXED_DT, racePhase, countdownVal, onKartEvent);
+          if (!prevFinished && k.finished) {
+            finishCounter += 1;
+            k.finishPlace = finishCounter;
+            k.finishTime = raceTime;
+          }
         }
         if (racePhase === 'racing') {
-          items.handleKartItemInput(k, ctrl, karts, FIXED_DT);
+          items.handleKartItemInput(k, ctrl, karts, FIXED_DT, gameMode, battleArena);
         }
       }
 
       if (racePhase === 'racing') {
-        resolveKartCollisions(karts, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id }));
-        updateDrafting(karts, FIXED_DT, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id, strength: data.strength }));
-        items.step(karts, FIXED_DT);
+        resolveKartCollisions(karts, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id }), gameMode);
+        if (gameMode === 'race') {
+          updateDrafting(karts, FIXED_DT, particles, (ev, data) => emitFx(ev, { kartId: data.kart?.id, strength: data.strength }));
+        }
+        items.step(karts, FIXED_DT, gameMode, battleArena);
       }
 
       const ranked = updateRankings();
-      if (racePhase === 'racing' && karts.filter((k) => k.isHuman).every((k) => k.finished)) {
-        racePhase = 'finished';
+      if (racePhase === 'racing') {
+        if (gameMode === 'battle') {
+          const alive = karts.filter((k) => !k.eliminated);
+          const humansAlive = alive.filter((k) => k.isHuman);
+          if (battleTimer <= 0 || alive.length <= 1 || humansAlive.length === 0) {
+            racePhase = 'finished';
+            sound.finish(ranked[0]?.id === network.playerId ? 1 : 2);
+          }
+        } else if (karts.filter((k) => k.isHuman).every((k) => k.finished)) {
+          racePhase = 'finished';
+        }
       }
       void ranked;
     }
@@ -803,11 +908,15 @@ renderer.setAnimationLoop(() => {
       snapshotAcc += dt;
       if (snapshotAcc >= 0.05) {
         snapshotAcc = 0;
+        const boxList = gameMode === 'battle' ? battleArena.itemBoxes : scenery.itemBoxes;
+        const coinList = gameMode === 'battle' ? battleArena.coins : scenery.coins;
         network.broadcast({
           type: 'state',
+          mode: gameMode,
           phase: racePhase,
           cd: +countdownVal.toFixed(2),
           rt: +raceTime.toFixed(2),
+          bt: +battleTimer.toFixed(1),
           karts: karts.map((k) => [
             +k.x.toFixed(4),
             +k.y.toFixed(4),
@@ -827,12 +936,15 @@ renderer.setAnimationLoop(() => {
               (k.shrunkTimer > 0 ? 32 : 0) |
               (k.spinTimer > 0 ? 64 : 0) |
               (k.finished ? 128 : 0) |
-              (k.blueTargeted ? 256 : 0),
+              (k.blueTargeted ? 256 : 0) |
+              (k.eliminated ? 512 : 0),
             k.driftDir,
+            k.balloons,
+            k.hits,
           ]),
           items: items.getSnapshot(),
-          boxes: scenery.itemBoxes.map((b) => (b.active ? 1 : 0)),
-          coins: scenery.coins.map((c) => (c.active ? 1 : 0)),
+          boxes: boxList.map((b) => (b.active ? 1 : 0)),
+          coins: coinList.map((c) => (c.active ? 1 : 0)),
         });
       }
     }
@@ -872,15 +984,19 @@ renderer.setAnimationLoop(() => {
   }
 
   // Sync 3D visuals, scenery, particles, HUD, and audio
-  scenery.update(dt, elapsed);
+  if (gameMode === 'battle') battleArena.update(dt, elapsed);
+  else scenery.update(dt, elapsed);
   particles.update(dt);
   for (let i = 0; i < karts.length; i++) {
-    syncKartVisual(kartVisuals[i], karts[i], activeCam, elapsed, dt);
+    syncKartVisual(kartVisuals[i], karts[i], activeCam, elapsed, dt, gameMode);
   }
 
   const localKart = karts.find((k) => k.id === network.playerId) || karts[0];
   const rankedKarts = updateRankings();
   hud3d.update({
+    gameMode,
+    battleTimer,
+    mapScale,
     racePhase,
     countdownVal,
     localKart,
@@ -908,6 +1024,9 @@ renderer.setAnimationLoop(() => {
 window.__TABLEKART__ = {
   get state() {
     return {
+      gameMode,
+      mapScale: +mapScale.toFixed(2),
+      battleTimer: +battleTimer.toFixed(1),
       racePhase,
       countdownVal,
       steerMode,
@@ -925,6 +1044,8 @@ window.__TABLEKART__ = {
         lap: k.lap,
         place: k.place,
         coins: k.coins,
+        balloons: k.balloons,
+        hits: k.hits,
         item: k.item,
         drifting: k.drifting,
         driftTier: k.driftTier,
@@ -932,6 +1053,8 @@ window.__TABLEKART__ = {
     };
   },
   startRace: () => startRace(true),
+  setMode: (m) => setGameMode(m, true),
+  setScale: setMapScale,
   setSteerMode,
   orbitToAngle: (angleRad, dist = 0.94, height = 1.38) => {
     camera.position.set(Math.sin(angleRad) * dist, height, Math.cos(angleRad) * dist);
