@@ -3,15 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Quest Experiment 4</title>
+    <title>Timberline Shooting Gallery</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
         overflow: hidden;
-        background: #0d1117;
-        color: #f0f6fc;
+        background: #140e09;
+        color: #f5efe6;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        user-select: none;
       }
+      canvas { display: block; cursor: crosshair; }
       #hud {
         position: fixed;
         top: 16px;
@@ -19,38 +21,182 @@
         z-index: 10;
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        max-width: 340px;
-        padding: 14px 16px;
+        gap: 12px;
+        width: 390px;
+        max-width: calc(100vw - 32px);
+        padding: 16px 18px;
         border-radius: 12px;
-        background: rgba(13, 17, 23, 0.8);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        backdrop-filter: blur(8px);
+        background: rgba(24, 17, 12, 0.90);
+        border: 1px solid rgba(197, 146, 52, 0.5);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
       }
-      h1 { font-size: 16px; font-weight: 600; }
-      .row { display: flex; flex-wrap: wrap; gap: 8px; }
-      button {
-        padding: 8px 12px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
+      .hud-title {
+        font-family: Georgia, 'Times New Roman', serif;
+        font-size: 20px;
+        font-weight: 800;
+        color: #f5d08a;
+        letter-spacing: 0.4px;
+      }
+      .instructions {
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: #e2d8c9;
+        background: rgba(38, 26, 18, 0.72);
+        padding: 9px 11px;
         border-radius: 8px;
-        background: #1f6feb;
-        color: #fff;
-        font-size: 13px;
-        font-weight: 600;
+        border-left: 3px solid #c59234;
+      }
+      .instructions b { color: #fde68a; }
+      .mp-section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        background: rgba(30, 21, 14, 0.78);
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(120, 90, 60, 0.45);
+      }
+      .mp-title {
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: #a89984;
+      }
+      .mp-mode-row { display: flex; gap: 6px; }
+      .mode-btn {
+        flex: 1;
+        padding: 8px 6px;
+        font-size: 12px;
+        font-weight: 700;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: #2d2118;
+        color: #e7dec8;
         cursor: pointer;
       }
-      button:disabled { opacity: 0.45; cursor: not-allowed; }
-      button.secondary { background: #21262d; }
-      #status { font-size: 12px; color: #8b949e; line-height: 1.4; }
+      .mode-btn.active {
+        background: #c59234;
+        color: #140e09;
+        border-color: #f5d08a;
+      }
+      .join-row { display: flex; gap: 6px; margin-top: 4px; }
+      .join-row input {
+        flex: 1;
+        padding: 8px 12px;
+        border-radius: 6px;
+        border: 1px solid #6b4c30;
+        background: #140e09;
+        color: #fef3c7;
+        font-size: 14px;
+        font-weight: 700;
+        text-align: center;
+      }
+      .room-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: rgba(45, 33, 24, 0.85);
+        border: 1px solid rgba(197, 146, 52, 0.35);
+        font-size: 12px;
+      }
+      .room-banner b { color: #fbbf24; font-size: 14px; }
+      .lobby-slots { display: flex; gap: 6px; }
+      .slot-badge {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 6px 4px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 700;
+        background: #241911;
+        border: 1px solid #4b3827;
+      }
+      .slot-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; }
+      .slot-badge.p1 { color: #fbbf24; }
+      .slot-badge.p2 { color: #38bdf8; }
+      .slot-badge.p3 { color: #f472b6; }
+      .slot-badge.waiting { opacity: 0.55; color: #a89984; }
+      .slot-badge.waiting .dot { background: #6b5b4a; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; }
+      button {
+        padding: 10px 16px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 8px;
+        background: #3a2b1e;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button.primary {
+        background: linear-gradient(135deg, #b45309, #d97706);
+        border-color: #f5d08a;
+        color: #140e09;
+      }
+      button:disabled { opacity: 0.4; cursor: not-allowed; }
+      #status { font-size: 11px; color: #b8a895; line-height: 1.4; }
+      #crosshair {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 5;
+        width: 24px;
+        height: 24px;
+        opacity: 0.75;
+      }
+      #crosshair::before, #crosshair::after {
+        content: '';
+        position: absolute;
+        background: #ef4444;
+        box-shadow: 0 0 6px #ef4444;
+      }
+      #crosshair::before { top: 11px; left: 0; width: 24px; height: 2px; }
+      #crosshair::after { top: 0; left: 11px; width: 2px; height: 24px; }
     </style>
   </head>
   <body>
+    <div id="crosshair"></div>
     <div id="hud">
-      <h1>Quest Experiment 4</h1>
+      <div class="hud-title">Timberline Shooting Gallery</div>
+      <div class="instructions">
+        • <b>Half-AR / Half-VR Wood Booth:</b> Lantern-lit wooden hall with pop-up &amp; track-gliding painted wood cutouts!<br />
+        • <b>Woodland Hunt (60s):</b> Shatter Bucks in Head/Heart (+150, +50 far), Body shots splinter chunks (3 hits +100). Squirrels &amp; Rabbits +50. <b>Avoid Does (-150)!</b><br />
+        • <b>Unpredictable Grizzly Attack:</b> Aim straight for the Head or Heart before the charging bear reaches the bar!<br />
+        • <b>Controls:</b> Left or Right Quest controller — pull Trigger or Grip to hold/swap &amp; fire your blued-steel gallery pistol.
+      </div>
+      <div class="mp-section">
+        <div class="mp-title">Multiplayer Setup (1–3 Meta Quests)</div>
+        <div class="mp-mode-row">
+          <button id="btn-solo" class="mode-btn active">Solo</button>
+          <button id="btn-host" class="mode-btn">Host 3P Room</button>
+          <button id="btn-join" class="mode-btn">Join Room</button>
+        </div>
+        <div id="join-container" class="join-row" style="display: none;">
+          <input id="room-input" type="text" maxlength="4" placeholder="Code (e.g. 4821)" inputmode="numeric" pattern="[0-9]*" />
+          <button id="btn-connect" class="primary">Connect</button>
+        </div>
+        <div id="room-banner" class="room-banner" style="display: none;">
+          <span>ROOM: <b id="room-code-val">----</b></span>
+          <span id="room-role" style="color: #d6c7b2; font-size: 11px;"></span>
+        </div>
+        <div id="lobby-slots" class="lobby-slots">
+          <div class="slot-badge p1" id="slot-p1"><span class="dot"></span> P1 Ready</div>
+          <div class="slot-badge p2 waiting" id="slot-p2"><span class="dot"></span> P2 Open</div>
+          <div class="slot-badge p3 waiting" id="slot-p3"><span class="dot"></span> P3 Open</div>
+        </div>
+      </div>
       <div class="row">
+        <button id="btn-ar" class="primary" disabled>Enter AR (Passthrough)</button>
         <button id="btn-vr" disabled>Enter VR</button>
-        <button id="btn-ar" disabled>Enter AR</button>
-        <button id="btn-gemini" class="secondary">Test Gemini</button>
       </div>
       <div id="status">Checking WebXR support…</div>
     </div>

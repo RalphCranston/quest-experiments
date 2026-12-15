@@ -173,11 +173,17 @@ export function createFretboard3D({ onFretTrigger } = {}) {
     return tex;
   }
 
-  // 78 Interactive Fret Nodes (6 x 13)
+  // 78 Interactive Fret Nodes (6 x 13) + full-cell invisible hit planes for easy VR laser-pinch
   const nodes = [];
   const clickTargets = [];
   const nodeGeo = new THREE.CylinderGeometry(0.027, 0.027, 0.012, 18);
   const ringGeo = new THREE.RingGeometry(0.029, 0.035, 20);
+  const hitPadGeo = new THREE.PlaneGeometry(0.132, 0.072);
+  const hitPadMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
 
   for (let s = 0; s < 6; s++) {
     for (let f = 0; f <= 12; f++) {
@@ -213,6 +219,10 @@ export function createFretboard3D({ onFretTrigger } = {}) {
       halo.position.z = 0.008;
       group.add(halo);
 
+      const hitPad = new THREE.Mesh(hitPadGeo, hitPadMat);
+      hitPad.position.set(fretNodeX(f), getStringY(s), 0.028);
+      boardPivot.add(hitPad);
+
       const nodeObj = {
         stringIdx: s,
         fret: f,
@@ -220,6 +230,7 @@ export function createFretboard3D({ onFretTrigger } = {}) {
         pc: getFretPc(s, f),
         group,
         puck,
+        hitPad,
         puckMat,
         labelMesh,
         halo,
@@ -230,15 +241,18 @@ export function createFretboard3D({ onFretTrigger } = {}) {
         flashTimer: 0,
       };
 
-      puck.userData.fretNode = nodeObj;
-      puck.userData.onTrigger = () => {
+      const triggerFn = () => {
         triggerNodePluck(nodeObj);
         onFretTrigger?.(nodeObj);
       };
+      puck.userData.fretNode = nodeObj;
+      puck.userData.onTrigger = triggerFn;
+      hitPad.userData.fretNode = nodeObj;
+      hitPad.userData.onTrigger = triggerFn;
 
       boardPivot.add(group);
       nodes.push(nodeObj);
-      clickTargets.push(puck);
+      clickTargets.push(hitPad, puck);
     }
   }
 
@@ -395,7 +409,9 @@ export function createFretboard3D({ onFretTrigger } = {}) {
       stringLabelMeshes[s].position.y = y;
     }
     for (const n of nodes) {
-      n.group.position.y = getStringY(n.stringIdx);
+      const ny = getStringY(n.stringIdx);
+      n.group.position.y = ny;
+      n.hitPad.position.y = ny;
     }
     syncBStringRibbonY();
   }
@@ -491,7 +507,7 @@ export function createFretboard3D({ onFretTrigger } = {}) {
     },
     setHoveredObject(obj) {
       for (const n of nodes) {
-        n.hovered = obj === n.puck;
+        n.hovered = obj === n.puck || obj === n.hitPad;
       }
     },
     handlePinchHandles(pinchEvents) {
@@ -528,7 +544,7 @@ export function createFretboard3D({ onFretTrigger } = {}) {
       for (const tip of tipPositions) {
         for (const n of nodes) {
           n.group.getWorldPosition(_nodeWorld);
-          if (tip.pos.distanceTo(_nodeWorld) < 0.036) {
+          if (tip.pos.distanceTo(_nodeWorld) < 0.044) {
             const key = `${tip.idx}:${n.stringIdx}:${n.fret}`;
             const last = pokeCooldowns.get(key) || 0;
             if (now - last > 380) {

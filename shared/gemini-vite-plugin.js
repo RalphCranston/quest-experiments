@@ -39,17 +39,30 @@ export function geminiVertexPlugin(options = {}) {
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
 
           const prompt = body.prompt;
-          if (!prompt) {
+          const audioBase64 = body.audioBase64;
+          const audioMimeType = body.audioMimeType || 'audio/webm';
+          if (!prompt && !audioBase64) {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: 'Missing "prompt" in JSON body.' }));
+            res.end(JSON.stringify({ error: 'Missing "prompt" or "audioBase64" in JSON body.' }));
             return;
           }
+
+          const contents = audioBase64
+            ? [
+                { inlineData: { mimeType: audioMimeType, data: audioBase64 } },
+                {
+                  text:
+                    prompt ||
+                    'Listen to the spoken guitar music theory question and answer strictly following the system instruction.',
+                },
+              ]
+            : prompt;
 
           const client = getClient();
           const response = await client.models.generateContent({
             model: body.model || defaultModel,
-            contents: prompt,
+            contents,
             config: body.systemInstruction
               ? { systemInstruction: body.systemInstruction }
               : undefined,

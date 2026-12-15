@@ -274,20 +274,22 @@ export function createStudioBoardHud({
         ctx.textBaseline = 'top';
         ctx.fillStyle = '#fbbf24';
         ctx.font = '800 28px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText(kicker, 36, 26);
+        ctx.fillText(kicker, 36, 22);
 
         ctx.fillStyle = '#fffbeb';
-        ctx.font = '900 48px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText(headline.slice(0, 48), 36, 68);
+        const headLong = headline.length > 36;
+        ctx.font = `900 ${headLong ? 38 : 46}px -apple-system, BlinkMacSystemFont, sans-serif`;
+        const headLines = drawWrappedText(ctx, headline, 36, 60, cw - 72, headLong ? 44 : 52, 2);
 
+        const bodyY = 66 + headLines * (headLong ? 44 : 52) + 8;
         ctx.fillStyle = '#e7e5e4';
-        ctx.font = '500 30px -apple-system, BlinkMacSystemFont, sans-serif';
-        drawWrappedText(ctx, body, 36, 138, cw - 72, 38, 3);
+        ctx.font = '500 28px -apple-system, BlinkMacSystemFont, sans-serif';
+        drawWrappedText(ctx, body, 36, bodyY, cw - 72, 35, 2);
 
         if (highlightNote) {
           ctx.fillStyle = '#38bdf8';
-          ctx.font = '700 26px -apple-system, BlinkMacSystemFont, sans-serif';
-          ctx.fillText(highlightNote.slice(0, 82), 36, 276);
+          ctx.font = '700 22px -apple-system, BlinkMacSystemFont, sans-serif';
+          drawWrappedText(ctx, highlightNote, 36, 266, cw - 72, 26, 2);
         }
 
         if (statusLine) {

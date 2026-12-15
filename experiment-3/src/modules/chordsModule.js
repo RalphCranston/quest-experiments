@@ -273,8 +273,16 @@ export function createChordsModule({ hud, fretboard, harmonicRig, onSetPosters }
     customTip = '';
     const built = buildChordFromSlots(slots);
     guitarSynth.strumChord(built.voicingMidis);
-    if (mode === 'learn') renderLearn(false);
-    else renderQuizQuestion('', 'neutral');
+    if (mode === 'learn') {
+      renderLearn(false);
+    } else {
+      const q = drill?.current();
+      if (q && built.symbol === q.targetSymbol) {
+        renderQuizQuestion(`✓ Looks like ${q.targetSymbol}! Tap "✓ Check Chord" to submit!`, 'good');
+      } else {
+        renderQuizQuestion('', 'neutral');
+      }
+    }
   }
 
   function onFretClick(node) {

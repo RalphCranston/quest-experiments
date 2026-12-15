@@ -191,10 +191,12 @@ export function createFretboardModule({ hud, fretboard, harmonicRig, onSetPoster
     ]);
   }
 
-  function renderQuizQuestion(statusLine = '', statusTone = 'neutral') {
+  function renderQuizQuestion(statusLine = '', statusTone = 'neutral', { keepHintVisuals = false } = {}) {
     harmonicRig.setMode('clock');
-    fretboard.clearOverlays();
-    fretboard.setBStringShiftHighlight(false);
+    if (!keepHintVisuals) {
+      fretboard.clearOverlays();
+      fretboard.setBStringShiftHighlight(false);
+    }
 
     const q = drill.current();
     if (!q) {
@@ -219,13 +221,16 @@ export function createFretboardModule({ hud, fretboard, harmonicRig, onSetPoster
     }
 
     const progressStr = `Cleared ${drill.clearedCount}/${drill.totalUnique}`;
+    const actionBtns = [];
+
     if (q.type === 'find') {
-      // Highlight only string 0..5 open note? No, keep target string faintly marked
-      const strRow = [];
-      for (let f = 0; f <= 12; f++) {
-        strRow.push({ stringIdx: q.stringIdx, fret: f, label: '?', role: 'third', dim: true });
+      if (!keepHintVisuals) {
+        const strRow = [];
+        for (let f = 0; f <= 12; f++) {
+          strRow.push({ stringIdx: q.stringIdx, fret: f, label: '?', role: 'third', dim: false });
+        }
+        fretboard.setHighlights(strRow, { showUnlit: true });
       }
-      fretboard.setHighlights(strRow, { showUnlit: true });
       harmonicRig.setClockHighlights(new Map([[q.targetPc, 'root']]), {
         centerTitle: `Find ${noteName(q.targetPc)}`,
         centerSub: `On ${STRING_NAMES[q.stringIdx]}`,
@@ -233,40 +238,51 @@ export function createFretboardModule({ hud, fretboard, harmonicRig, onSetPoster
       hud.setBoardContent({
         kicker: `MODULE 1 QUIZ • ${progressStr}`,
         headline: `Find ${noteName(q.targetPc)} on the ${STRING_NAMES[q.stringIdx]} string`,
-        body: 'Aim & pinch (or directly poke) the matching fret orb on the highlighted string.',
+        body: 'Aim & pinch (or directly poke) the matching fret cell on the highlighted string.',
         highlightNote: 'Remember: Fret 0 = Open, Fret 12 = Octave, and only B-C & E-F have no gap!',
         statusLine: statusLine || 'Click/Poke a fret on the highlighted string',
         statusTone,
       });
     } else {
-      fretboard.setHighlights(
-        [{ stringIdx: q.stringIdx, fret: q.fret, label: '?', role: 'root', pulse: true }],
-        { showUnlit: true }
-      );
+      if (!keepHintVisuals) {
+        fretboard.setHighlights(
+          [{ stringIdx: q.stringIdx, fret: q.fret, label: '?', role: 'root', pulse: true }],
+          { showUnlit: true }
+        );
+      }
       harmonicRig.setClockHighlights(new Map(), {
         centerTitle: 'Name Note',
-        centerSub: 'Tap Clock Wedge',
+        centerSub: 'Board or Clock',
       });
       hud.setBoardContent({
         kicker: `MODULE 1 QUIZ • ${progressStr}`,
         headline: `Name the glowing note: ${STRING_NAMES[q.stringIdx]} Fret ${q.fret}`,
-        body: 'Tap the matching note wedge on the 12-Note Chromatic Clock to your right.',
+        body: 'Pick the note name below (or tap the matching wedge on the 12-Note Chromatic Clock).',
         highlightNote: 'Use the nearest anchor fret (0, 5, 7, 12) or trace its octave down to Low E / A.',
-        statusLine: statusLine || 'Click a note on the Chromatic Clock ->',
+        statusLine: statusLine || 'Pick a note button below or tap the Chromatic Clock ->',
         statusTone,
       });
+
+      const rawChoices = [q.targetPc, mod12(q.targetPc + 2), mod12(q.targetPc + 5), mod12(q.targetPc + 7)];
+      const rot = (q.fret + q.stringIdx) % 4;
+      const choices = [...rawChoices.slice(rot), ...rawChoices.slice(0, rot)];
+      for (const pc of choices) {
+        actionBtns.push({
+          label: noteName(pc),
+          onClick: () => onClockNoteClick(pc),
+        });
+      }
     }
 
-    hud.setActionButtons([
-      {
-        label: '⇅ Flip Strings',
-        active: fretboard.getStringOrder() === 'player',
-        onClick: () => {
-          fretboard.setStringOrder(fretboard.getStringOrder() === 'tab' ? 'player' : 'tab');
-          renderQuizQuestion(statusLine, statusTone);
-        },
+    actionBtns.push({
+      label: '⇅ Flip Strings',
+      active: fretboard.getStringOrder() === 'player',
+      onClick: () => {
+        fretboard.setStringOrder(fretboard.getStringOrder() === 'tab' ? 'player' : 'tab');
+        renderQuizQuestion(statusLine, statusTone);
       },
-    ]);
+    });
+    hud.setActionButtons(actionBtns);
   }
 
   function start(nextMode = 'learn') {
@@ -331,7 +347,7 @@ export function createFretboardModule({ hud, fretboard, harmonicRig, onSetPoster
       fretboard.showOctaveBeams(beams);
       fretboard.setBStringShiftHighlight(true);
     }
-    renderQuizQuestion(`💡 Hint: ${trick}`, 'hint');
+    renderQuizQuestion(`💡 Hint: ${trick}`, 'hint', { keepHintVisuals: true });
   }
 
   function onFretClick(node) {
@@ -347,7 +363,11 @@ export function createFretboardModule({ hud, fretboard, harmonicRig, onSetPoster
     }
 
     const q = drill?.current();
-    if (!q || q.type !== 'find') return;
+    if (!q) return;
+    if (q.type !== 'find') {
+      renderQuizQuestion('Pick the note name on the Studio Board buttons or Chromatic Clock!', 'hint', { keepHintVisuals: true });
+      return;
+    }
     const isCorrect = node.stringIdx === q.stringIdx && node.pc === q.targetPc;
     if (isCorrect) {
       const res = drill.submitAnswer(true);
@@ -381,7 +401,11 @@ export function createFretboardModule({ hud, fretboard, harmonicRig, onSetPoster
     }
 
     const q = drill?.current();
-    if (!q || q.type !== 'name') return;
+    if (!q) return;
+    if (q.type !== 'name') {
+      renderQuizQuestion(`Click or poke ${noteName(q.targetPc)} on the ${STRING_NAMES[q.stringIdx]} string below!`, 'hint', { keepHintVisuals: true });
+      return;
+    }
     const isCorrect = mod12(pc) === q.targetPc;
     if (isCorrect) {
       const res = drill.submitAnswer(true);

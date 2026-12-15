@@ -6,6 +6,7 @@ import { buildStudioRoom } from './scene/studioRoom.js';
 import { createFretboard3D } from './scene/fretboard3d.js';
 import { createHarmonicRig3D } from './scene/harmonicRig3d.js';
 import { createStudioBoardHud } from './ui/studioBoardHud.js';
+import { createVRKeyboard3D } from './ui/vrKeyboard3d.js';
 import { guitarSynth } from './audio/guitarSynth.js';
 import { MODULE_LIST, getPassedCount, getProgress, onProgressChange } from './state/progress.js';
 import { createFretboardModule } from './modules/fretboardModule.js';
@@ -27,6 +28,7 @@ let studioRoom = null;
 let fretboard = null;
 let harmonicRig = null;
 let hud = null;
+let vrKeyboard = null;
 
 function applyARVisualState(isAR) {
   studioRoom?.setRoomVisible(!isAR);
@@ -34,6 +36,7 @@ function applyARVisualState(isAR) {
   harmonicRig?.setARLayout(isAR);
   hud?.setARLayout(isAR);
   hud?.setARState(isAR);
+  vrKeyboard?.setARLayout(isAR);
   if (btnArToggle) {
     btnArToggle.textContent = isAR ? '🏠 Studio View' : '👓 AR View';
     btnArToggle.classList.toggle('ar-on', isAR);
@@ -127,6 +130,18 @@ hud = createStudioBoardHud({
 });
 xr.scene.add(hud.group);
 
+let geminiModule = null;
+vrKeyboard = createVRKeyboard3D({
+  onSubmit: (q) => {
+    startModule('gemini', 'submit');
+    geminiModule?.submitQuestion(q);
+  },
+  onClose: () => {
+    geminiModule?.start('keep');
+  },
+});
+xr.scene.add(vrKeyboard.group);
+
 const modules = new Map();
 const registerModule = (mod) => modules.set(mod.id, mod);
 
@@ -134,6 +149,7 @@ const modCtx = {
   hud,
   fretboard,
   harmonicRig,
+  vrKeyboard,
   onSetPosters: (v) => studioRoom.setPostersVisible(v),
 };
 registerModule(createFretboardModule(modCtx));
@@ -141,7 +157,7 @@ registerModule(createIntervalsModule(modCtx));
 registerModule(createChordsModule(modCtx));
 registerModule(createScalesModule(modCtx));
 registerModule(createKeysModule(modCtx));
-const geminiModule = createGeminiModule(modCtx);
+geminiModule = createGeminiModule(modCtx);
 registerModule(geminiModule);
 
 function startModule(id, mode = 'learn') {
@@ -216,7 +232,7 @@ const btnGeminiMic = document.getElementById('btn-gemini-mic');
 
 function submitDesktopGemini() {
   const text = geminiInput?.value?.trim() || 'Can you show me a Gdim guitar chord?';
-  startModule('gemini', 'learn');
+  startModule('gemini', 'submit');
   geminiModule.submitQuestion(text);
 }
 
@@ -262,6 +278,7 @@ returnToMenu();
 // ============================================================================
 function getInteractables() {
   return [
+    ...vrKeyboard.getClickTargets(),
     ...hud.getClickTargets(),
     ...fretboard.getClickTargets(),
     ...harmonicRig.getClickTargets(),
@@ -321,16 +338,19 @@ xr.renderer.setAnimationLoop(() => {
   if (xr.renderer.xr.isPresenting) {
     fretboard.handlePinchHandles(pinchEvents);
     fretboard.checkFingertipPoke(tipPositions);
+    vrKeyboard.checkFingertipPoke(tipPositions);
     const hoverObj = xr.controllers.find((c) => c.lastHit)?.lastHit?.object || null;
     hud.setHoveredObject(hoverObj);
     fretboard.setHoveredObject(hoverObj);
     harmonicRig.setHoveredObject(hoverObj);
+    vrKeyboard.setHoveredObject(hoverObj);
   } else {
     const hoverHit = xr.raycastMouse(mouseNdc, interactables);
     const hoverObj = hoverHit ? hoverHit.object : null;
     hud.setHoveredObject(hoverObj);
     fretboard.setHoveredObject(hoverObj);
     harmonicRig.setHoveredObject(hoverObj);
+    vrKeyboard.setHoveredObject(hoverObj);
     xr.renderer.domElement.style.cursor = hoverObj ? 'pointer' : '';
   }
 

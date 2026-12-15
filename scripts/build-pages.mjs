@@ -24,11 +24,18 @@ for (const name of experiments) {
 // Create .nojekyll so GitHub Pages serves everything as-is
 fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
 
+const TITLES = {
+  'experiment-1': 'Balloon Buck Gallery',
+  'experiment-2': 'Tabletop Kart AR',
+  'experiment-3': 'Fretboard Theory Studio VR',
+  'experiment-4': 'Timberline Shooting Gallery',
+};
+
 // Create a Quest-friendly launcher index.html at docs/index.html
 const cards = experiments
   .map(
     (name) => `      <a class="card" href="./${name}/">
-        <h2>${name}</h2>
+        <h2>${TITLES[name] || name}</h2>
         <span>Open WebXR Experiment &rarr;</span>
       </a>`
   )

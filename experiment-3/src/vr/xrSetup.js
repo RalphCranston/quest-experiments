@@ -278,6 +278,7 @@ export function setupXR({ onSessionChange, onARModeChange } = {}) {
   const handlers = {
     onRayClick: null,
   };
+  let latestInteractables = [];
 
   controllers.forEach((ch) => {
     ch.controller.addEventListener('connected', () => {
@@ -290,9 +291,13 @@ export function setupXR({ onSessionChange, onARModeChange } = {}) {
     ch.controller.addEventListener('selectstart', () => {
       const now = performance.now();
       if (now - ch.lastClickMs < 180) return;
-      if (ch.lastHit) {
+      const freshHit = latestInteractables.length
+        ? raycastFromController(ch.controller, latestInteractables)
+        : null;
+      const hit = freshHit || ch.lastHit;
+      if (hit) {
         ch.lastClickMs = now;
-        handlers.onRayClick?.(ch.lastHit, ch.idx);
+        handlers.onRayClick?.(hit, ch.idx);
       }
     });
   });
@@ -416,6 +421,7 @@ export function setupXR({ onSessionChange, onARModeChange } = {}) {
     },
     raycastMouse,
     update(interactables, activeCam) {
+      latestInteractables = interactables || [];
       const isXR = renderer.xr.isPresenting;
       const tipPositions = [];
       const pinchEvents = [];

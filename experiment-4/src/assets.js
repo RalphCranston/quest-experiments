@@ -1,0 +1,229 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+const models = new Map();
+const textures = new Map();
+
+const GLB_NAMES = [
+  'vintage_pistol',
+  'bullseye_paddle',
+  'gallery_lantern',
+  'trolley_hinge',
+  'cutout_buck',
+  'cutout_doe',
+  'cutout_squirrel',
+  'cutout_rabbit',
+  'cutout_bear_charge',
+  'cutout_bear_maul',
+  'scenery_pine',
+  'scenery_stump_bush',
+  'scenery_log_rock',
+];
+
+const TEXTURE_DEFS = [
+  { name: 'wood_backdrop_forest', url: './textures/wood_backdrop_forest.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_side_wall', url: './textures/wood_side_wall.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_stage_floor', url: './textures/wood_stage_floor.jpg', repeatU: 5, repeatV: 6, srgb: true, flipY: true },
+  { name: 'wood_plywood_raw', url: './textures/wood_plywood_raw.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_buck', url: './textures/cutout_buck.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_doe', url: './textures/cutout_doe.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_squirrel', url: './textures/cutout_squirrel.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_rabbit', url: './textures/cutout_rabbit.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_bear_charge', url: './textures/cutout_bear_charge.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_bear_maul', url: './textures/cutout_bear_maul.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_pine', url: './textures/scenery_pine.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_stump_bush', url: './textures/scenery_stump_bush.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_log_rock', url: './textures/scenery_log_rock.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+];
+
+function convertMaterials(name, root, loadedTextures) {
+  const isCutout = name.startsWith('cutout_') || name.startsWith('scenery_');
+  const isPistol = name === 'vintage_pistol';
+  const isLantern = name === 'gallery_lantern';
+
+  const cutoutTex = isCutout ? loadedTextures.get(name) || null : null;
+  const rawWoodTex = loadedTextures.get('wood_plywood_raw') || null;
+
+  root.traverse((child) => {
+    if (!child.isMesh || !child.material) return;
+    const origList = Array.isArray(child.material) ? child.material : [child.material];
+
+    const convertedList = origList.map((orig) => {
+      const matName = orig.name || '';
+
+      if (isCutout) {
+        if (matName.includes('FrontMat') && cutoutTex) {
+          return new THREE.MeshLambertMaterial({
+            name: matName,
+            map: cutoutTex,
+            alphaTest: 0.35,
+            side: THREE.DoubleSide,
+          });
+        }
+        if (matName.includes('WoodBackMat') || matName.includes('WoodEdgeMat')) {
+          return new THREE.MeshLambertMaterial({
+            name: matName,
+            color: matName.includes('Edge') ? 0xe7cfa9 : 0xbd9d74,
+            map: rawWoodTex,
+            side: THREE.DoubleSide,
+          });
+        }
+        if (matName.includes('Iron')) {
+          return new THREE.MeshPhongMaterial({
+            name: matName,
+            color: 0x26282c,
+            shininess: 48,
+            specular: 0x444444,
+          });
+        }
+        return new THREE.MeshLambertMaterial({
+          name: matName,
+          color: orig.color ? orig.color.clone() : new THREE.Color(0xc8a97e),
+          map: rawWoodTex,
+        });
+      }
+
+      if (isPistol) {
+        if (matName.includes('Sight')) {
+          return new THREE.MeshBasicMaterial({ name: matName, color: 0xfacc15 });
+        }
+        if (matName.includes('Brass')) {
+          return new THREE.MeshPhongMaterial({
+            name: matName,
+            color: 0xd9a441,
+            shininess: 110,
+            specular: 0xfef08a,
+          });
+        }
+        if (matName.includes('Walnut')) {
+          return new THREE.MeshPhongMaterial({
+            name: matName,
+            color: 0x5c341d,
+            map: rawWoodTex,
+            shininess: 28,
+            specular: 0x3b2416,
+          });
+        }
+        // Blued target steel
+        return new THREE.MeshPhongMaterial({
+          name: matName,
+          color: 0x1e2530,
+          shininess: 95,
+          specular: 0x6b829e,
+        });
+      }
+
+      if (isLantern) {
+        if (matName.includes('Bulb')) {
+          return new THREE.MeshBasicMaterial({ name: matName, color: 0xffd08a });
+        }
+        if (matName.includes('Brass')) {
+          return new THREE.MeshPhongMaterial({ name: matName, color: 0xb8862d, shininess: 70 });
+        }
+        return new THREE.MeshPhongMaterial({ name: matName, color: 0x23201e, shininess: 35 });
+      }
+
+      if (matName.includes('Wood')) {
+        return new THREE.MeshLambertMaterial({
+          name: matName,
+          color: 0xd8be94,
+          map: rawWoodTex,
+        });
+      }
+
+      return new THREE.MeshPhongMaterial({
+        name: matName,
+        color: orig.color ? orig.color.clone() : new THREE.Color(0x3a3b3e),
+        shininess: 35,
+      });
+    });
+
+    child.material = Array.isArray(child.material) ? convertedList : convertedList[0];
+    // Cast & receive real shadows on wooden cutouts, paddles, and hardware (zero shadows on pistol/lantern glow)
+    const cast = isCutout || name === 'bullseye_paddle' || name === 'trolley_hinge';
+    child.castShadow = cast;
+    child.receiveShadow = isCutout || name === 'bullseye_paddle';
+  });
+}
+
+/**
+ * Load all 13 GLB models and 13 textures.
+ * Resolves immediately in headless Node environments.
+ */
+export async function loadAllAssets() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve();
+  }
+
+  const textureLoader = new THREE.TextureLoader();
+  const gltfLoader = new GLTFLoader();
+
+  const texturePromises = TEXTURE_DEFS.map(
+    (def) =>
+      new Promise((resolve) => {
+        textureLoader.load(
+          def.url,
+          (tex) => {
+            if (def.url.endsWith('.jpg')) {
+              tex.wrapS = THREE.RepeatWrapping;
+              tex.wrapT = THREE.RepeatWrapping;
+            } else {
+              tex.wrapS = THREE.ClampToEdgeWrapping;
+              tex.wrapT = THREE.ClampToEdgeWrapping;
+            }
+            tex.flipY = def.flipY !== undefined ? def.flipY : true;
+            tex.repeat.set(def.repeatU, def.repeatV);
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            if (def.srgb) tex.colorSpace = THREE.SRGBColorSpace;
+            tex.needsUpdate = true;
+            textures.set(def.name, tex);
+            resolve();
+          },
+          undefined,
+          (err) => {
+            console.warn(`[Assets] Failed to load texture ${def.url}:`, err);
+            resolve();
+          }
+        );
+      })
+  );
+
+  await Promise.all(texturePromises);
+
+  const glbPromises = GLB_NAMES.map(
+    (name) =>
+      new Promise((resolve) => {
+        gltfLoader.load(
+          `./models/${name}.glb`,
+          (gltf) => {
+            const root = gltf.scene || gltf.scenes[0];
+            convertMaterials(name, root, textures);
+            models.set(name, root);
+            resolve();
+          },
+          undefined,
+          (err) => {
+            console.warn(`[Assets] Failed to load model ./models/${name}.glb:`, err);
+            resolve();
+          }
+        );
+      })
+  );
+
+  await Promise.all(glbPromises);
+}
+
+export function getModel(name) {
+  return models.get(name) || null;
+}
+
+export function cloneModel(name) {
+  const m = models.get(name);
+  if (!m) return null;
+  return m.clone(true);
+}
+
+export function getTexture(name) {
+  return textures.get(name) || null;
+}

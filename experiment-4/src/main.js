@@ -1,150 +1,1171 @@
 import * as THREE from 'three';
+import { loadAllAssets } from './assets.js';
+import { sound } from './audio.js';
+import { WoodParticleManager } from './woodParticles.js';
+import { WoodenStage, TRACK_LANES } from './woodenStage.js';
+import { WoodenCounter } from './woodenCounter.js';
+import { Scoreboard } from './scoreboard.js';
+import { VintagePistol } from './pistol.js';
+import { WoodenDeer, WoodenSquirrel, WoodenRabbit } from './woodenTargets.js';
+import { WoodenBear, BearMaulScare } from './woodenBear.js';
+import { NetworkManager, PLAYER_CONFIGS } from './network.js';
 
 const statusEl = document.getElementById('status');
 const btnVR = document.getElementById('btn-vr');
 const btnAR = document.getElementById('btn-ar');
-const btnGemini = document.getElementById('btn-gemini');
+const crosshairEl = document.getElementById('crosshair');
 
-// --- Scene, Camera, Renderer ---
+const btnSolo = document.getElementById('btn-solo');
+const btnHost = document.getElementById('btn-host');
+const btnJoin = document.getElementById('btn-join');
+const joinContainer = document.getElementById('join-container');
+const roomInput = document.getElementById('room-input');
+const btnConnect = document.getElementById('btn-connect');
+const roomBanner = document.getElementById('room-banner');
+const roomCodeVal = document.getElementById('room-code-val');
+const roomRole = document.getElementById('room-role');
+const slotP1 = document.getElementById('slot-p1');
+const slotP2 = document.getElementById('slot-p2');
+const slotP3 = document.getElementById('slot-p3');
+
+// --- Scene, Camera, Renderer (PCFSoftShadowMap + lantern mood) ---
 const scene = new THREE.Scene();
-const vrBgColor = new THREE.Color(0x0d1117);
-scene.background = vrBgColor;
+scene.background = new THREE.Color(0x140e09);
 
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
-camera.position.set(0, 1.6, 2);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 1.55, 0);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
-// --- Lighting ---
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334466, 1.2));
-const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
-dirLight.position.set(2, 4, 2);
-scene.add(dirLight);
+const playerRig = new THREE.Group();
+playerRig.position.set(0, 0, 0);
+playerRig.add(camera);
+scene.add(playerRig);
 
-// --- Starter Reference Object (floating 1.5m in front of user) ---
-const cube = new THREE.Mesh(
-  new THREE.BoxGeometry(0.3, 0.3, 0.3),
-  new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.35, metalness: 0.2 })
-);
-cube.position.set(0, 1.4, -1.5);
-scene.add(cube);
+// --- Lantern-Lit Indoor Hall Lighting (1 shadow-casting key + 2 warm fill lights) ---
+const hemiLight = new THREE.HemisphereLight(0xffe6bd, 0x2a1d14, 0.62);
+scene.add(hemiLight);
 
-// Subtle floor grid (hidden automatically in AR passthrough)
-const grid = new THREE.GridHelper(10, 20, 0x30363d, 0x21262d);
-scene.add(grid);
+const keyLight = new THREE.DirectionalLight(0xffcf87, 1.35);
+keyLight.position.set(3.5, 5.5, -3.0);
+keyLight.target.position.set(0, 0.2, -10.5);
+scene.add(keyLight);
+scene.add(keyLight.target);
 
-// --- WebXR Controllers ---
-const controller0 = renderer.xr.getController(0);
-const controller1 = renderer.xr.getController(1);
-scene.add(controller0, controller1);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.width = 1024;
+keyLight.shadow.mapSize.height = 1024;
+keyLight.shadow.camera.near = 1.0;
+keyLight.shadow.camera.far = 26.0;
+keyLight.shadow.camera.left = -8.5;
+keyLight.shadow.camera.right = 8.5;
+keyLight.shadow.camera.top = 12.0;
+keyLight.shadow.camera.bottom = -12.0;
+keyLight.shadow.bias = -0.0008;
 
-function onSelect() {
-  cube.material.color.setHex(Math.random() * 0xffffff);
+const warmFillNear = new THREE.PointLight(0xffb454, 1.2, 16, 1.4);
+warmFillNear.position.set(-3.4, 4.8, -6.5);
+scene.add(warmFillNear);
+
+const warmFillFar = new THREE.PointLight(0xffb454, 1.4, 18, 1.3);
+warmFillFar.position.set(3.4, 4.8, -14.5);
+scene.add(warmFillFar);
+
+// --- Networking ---
+const network = new NetworkManager();
+let playerScores = { 1: 0, 2: 0, 3: 0 };
+let playerPops = { 1: 0, 2: 0, 3: 0 };
+let nextEntityId = 1;
+const guestEntities = new Map();
+
+function createRemoteAvatar(playerId) {
+  const cfg = PLAYER_CONFIGS[playerId];
+  const group = new THREE.Group();
+  scene.add(group);
+  group.visible = false;
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(cfg.laneX, 1.55, 0);
+  group.add(headGroup);
+
+  const visor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.095, 0.12),
+    new THREE.MeshPhongMaterial({ color: 0x1c1917, shininess: 40 })
+  );
+  headGroup.add(visor);
+
+  const pistolGroup = new THREE.Group();
+  pistolGroup.position.set(cfg.laneX + 0.18, 1.4, -0.38);
+  group.add(pistolGroup);
+
+  const pistolMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.035, 0.065, 0.22),
+    new THREE.MeshPhongMaterial({ color: cfg.colorHex, shininess: 60 })
+  );
+  pistolGroup.add(pistolMesh);
+
+  const targetHeadPos = new THREE.Vector3(cfg.laneX, 1.55, 0);
+  const targetHeadRot = new THREE.Quaternion();
+  const targetPistolPos = new THREE.Vector3(cfg.laneX + 0.18, 1.4, -0.38);
+  const targetPistolRot = new THREE.Quaternion();
+
+  return {
+    group,
+    updatePose(pose) {
+      if (pose.cameraPos) targetHeadPos.fromArray(pose.cameraPos);
+      if (pose.cameraRot) targetHeadRot.fromArray(pose.cameraRot);
+      if (pose.pistolPos) targetPistolPos.fromArray(pose.pistolPos);
+      if (pose.pistolRot) targetPistolRot.fromArray(pose.pistolRot);
+    },
+    tick() {
+      if (!group.visible) return;
+      headGroup.position.lerp(targetHeadPos, 0.45);
+      headGroup.quaternion.slerp(targetHeadRot, 0.45);
+      pistolGroup.position.lerp(targetPistolPos, 0.45);
+      pistolGroup.quaternion.slerp(targetPistolRot, 0.45);
+    },
+    setVisible(vis) {
+      group.visible = vis;
+    },
+  };
 }
-controller0.addEventListener('selectstart', onSelect);
-controller1.addEventListener('selectstart', onSelect);
 
-// --- WebXR Session Handling (supports both VR and AR/Passthrough) ---
-let currentSession = null;
+const remoteAvatars = new Map([
+  [1, createRemoteAvatar(1)],
+  [2, createRemoteAvatar(2)],
+  [3, createRemoteAvatar(3)],
+]);
 
-async function startXR(mode) {
-  if (!navigator.xr) return;
-  if (currentSession) {
-    await currentSession.end();
+function updatePlayerRigLane(playerId) {
+  const cfg = PLAYER_CONFIGS[playerId] || PLAYER_CONFIGS[1];
+  playerRig.position.set(cfg.laneX, 0, 0);
+  if (pistol) pistol.setPlayerColor(cfg.colorHex);
+
+  remoteAvatars.forEach((avatar, pid) => {
+    const isConnected = network.activePlayers.includes(pid);
+    avatar.setVisible(isConnected && pid !== network.playerId && network.isMultiplayer);
+  });
+}
+
+// --- Game State ---
+// 'IDLE' | 'ROUND_1' | 'BOSS_1' | 'MAUL_SCARE' | 'BONUS_1' | 'MATCH_COMPLETE' | 'GAME_OVER'
+let gameState = 'IDLE';
+let roundTimer = 60.0;
+let lastTickSecond = -1;
+let pendingBonusTimeout = null;
+
+const targets = [];
+let activeBoss = null;
+
+let stage = null;
+let counter = null;
+let scoreboard = null;
+let pistol = null;
+let particles = null;
+let bearMaulScare = null;
+
+function pickPopupPosition(forCritter = false) {
+  const spots = stage ? stage.getPopupSpots() : [];
+  if (spots.length === 0) return { x: (Math.random() - 0.5) * 6.0, z: -8.2, yOffset: 0 };
+  const spot = spots[Math.floor(Math.random() * spots.length)];
+  const sideJitter = forCritter ? (Math.random() < 0.5 ? -0.68 : 0.68) : (Math.random() - 0.5) * 0.4;
+  return {
+    x: spot.x + sideJitter,
+    z: spot.z,
+    yOffset: forCritter ? 0.36 : 0.0,
+  };
+}
+
+function spawnDeer(isBuck = Math.random() < 0.65) {
+  const isPopup = Math.random() < 0.35;
+  if (isPopup) {
+    const spot = pickPopupPosition(false);
+    const deer = new WoodenDeer({
+      isBuck,
+      mode: 'popup',
+      position: new THREE.Vector3(spot.x, 0, spot.z),
+      popupDuration: 3.6 + Math.random() * 1.4,
+    });
+    deer.networkId = nextEntityId++;
+    scene.add(deer.group);
+    targets.push(deer);
+    return deer;
+  }
+
+  const dirX = Math.random() < 0.5 ? 1 : -1;
+  const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+  const spawnX = dirX > 0 ? -7.25 : 7.25;
+
+  const deer = new WoodenDeer({
+    isBuck,
+    mode: 'track',
+    position: new THREE.Vector3(spawnX, 0, laneZ),
+    dirX,
+  });
+  deer.networkId = nextEntityId++;
+  scene.add(deer.group);
+  targets.push(deer);
+  return deer;
+}
+
+function spawnCritter(forceKind = null, preferPopup = false) {
+  const isSquirrel = forceKind ? forceKind === 'squirrel' : Math.random() < 0.5;
+  const CritterClass = isSquirrel ? WoodenSquirrel : WoodenRabbit;
+  const isPopup = preferPopup || Math.random() < 0.45;
+
+  let critter;
+  if (isPopup) {
+    const spot = pickPopupPosition(true);
+    critter = new CritterClass({
+      mode: 'popup',
+      position: new THREE.Vector3(spot.x, 0, spot.z),
+      popupDuration: 2.4 + Math.random() * 1.2,
+      yOffset: spot.yOffset,
+    });
+  } else {
+    const dirX = Math.random() < 0.5 ? 1 : -1;
+    // Near & mid lanes for crisp ground critter sightlines
+    const lanePool = [TRACK_LANES[0], TRACK_LANES[1], TRACK_LANES[2]];
+    const laneZ = lanePool[Math.floor(Math.random() * lanePool.length)];
+    critter = new CritterClass({
+      mode: 'track',
+      position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
+      dirX,
+    });
+  }
+
+  critter.networkId = nextEntityId++;
+  scene.add(critter.group);
+  targets.push(critter);
+  return critter;
+}
+
+function clearAllTargets() {
+  if (pendingBonusTimeout !== null) {
+    clearTimeout(pendingBonusTimeout);
+    pendingBonusTimeout = null;
+  }
+  for (let i = targets.length - 1; i >= 0; i--) {
+    targets[i].destroy(scene);
+  }
+  targets.length = 0;
+  guestEntities.clear();
+  activeBoss = null;
+}
+
+// --- Match Progression ---
+function startMatch() {
+  if (!network.isHost) return;
+  if (bearMaulScare) bearMaulScare.reset();
+  playerScores = { 1: 0, 2: 0, 3: 0 };
+  playerPops = { 1: 0, 2: 0, 3: 0 };
+  startHuntingRound();
+}
+
+function startHuntingRound() {
+  if (!network.isHost) return;
+  gameState = 'ROUND_1';
+  roundTimer = 60.0;
+  lastTickSecond = -1;
+  clearAllTargets();
+
+  sound.playRoundStart();
+  scoreboard.setTargetVisible(false);
+  const statusText = 'BUCKS +150 (+50 FAR) • CRITTERS +50 • DOES -150!';
+  scoreboard.setData({
+    round: 'WOODLAND HUNT',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: roundTimer,
+    statusText,
+    statusColor: '#f5d08a',
+  });
+
+  spawnDeer(true);
+  spawnDeer(false);
+  spawnDeer(true);
+  spawnCritter('rabbit', true);
+  spawnCritter('squirrel', false);
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer,
+    scores: playerScores,
+    pops: playerPops,
+    statusText,
+    statusColor: '#f5d08a',
+    roundHeader: 'WOODLAND HUNT',
+  });
+}
+
+function startBossAttack() {
+  if (!network.isHost) return;
+  gameState = 'BOSS_1';
+  roundTimer = 0;
+  clearAllTargets();
+
+  sound.playBearRoar();
+  sound.playTrackRumble();
+
+  activeBoss = new WoodenBear({
+    playerCount: network.activePlayers.length,
+  });
+  activeBoss.networkId = nextEntityId++;
+  scene.add(activeBoss.group);
+  targets.push(activeBoss);
+
+  scoreboard.setTargetVisible(false);
+  const statusText = 'GRIZZLY ATTACK! SHOOT HEAD OR HEART BEFORE IT REACHES YOU!';
+  scoreboard.setData({
+    round: 'GRIZZLY ATTACK!',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText,
+    statusColor: '#ef4444',
+  });
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer: 0,
+    scores: playerScores,
+    pops: playerPops,
+    statusText,
+    statusColor: '#ef4444',
+    roundHeader: 'GRIZZLY ATTACK!',
+  });
+}
+
+function startBonusRound() {
+  if (!network.isHost) return;
+  gameState = 'BONUS_1';
+  roundTimer = 20.0;
+  lastTickSecond = -1;
+  clearAllTargets();
+
+  sound.playRoundStart();
+  scoreboard.setTargetVisible(false);
+  const statusText = 'BONUS FRENZY: POP-UP RABBITS & SQUIRRELS (+50)!';
+  scoreboard.setData({
+    round: 'BONUS FRENZY',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: roundTimer,
+    statusText,
+    statusColor: '#38bdf8',
+  });
+
+  for (let i = 0; i < 6; i++) {
+    spawnCritter(i % 2 === 0 ? 'rabbit' : 'squirrel', i % 2 === 0);
+  }
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer,
+    scores: playerScores,
+    pops: playerPops,
+    statusText,
+    statusColor: '#38bdf8',
+    roundHeader: 'BONUS FRENZY',
+  });
+}
+
+function finishMatch() {
+  if (!network.isHost) return;
+  gameState = 'MATCH_COMPLETE';
+  clearAllTargets();
+
+  sound.playRoundComplete();
+
+  let winText;
+  if (network.isMultiplayer) {
+    let topScore = -99999;
+    let winnerId = 1;
+    network.activePlayers.forEach((pid) => {
+      const s = playerScores[pid] || 0;
+      if (s > topScore) {
+        topScore = s;
+        winnerId = pid;
+      }
+    });
+    winText = `P${winnerId} WINS WITH ${topScore} PTS!`;
+  } else {
+    const s = playerScores[1] || 0;
+    winText = `GALLERY COMPLETE! SCORE: ${s} (BEST: ${scoreboard.highScore})`;
+  }
+
+  scoreboard.setTargetVisible(true, 'PLAY AGAIN', 2.0);
+  scoreboard.setData({
+    round: 'MATCH COMPLETE',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText: winText,
+    statusColor: '#fbbf24',
+  });
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    roundTimer: 0,
+    scores: playerScores,
+    pops: playerPops,
+    statusText: winText,
+    statusColor: '#fbbf24',
+    roundHeader: 'MATCH COMPLETE',
+  });
+
+  spawnDeer(true);
+  spawnDeer(false);
+  spawnCritter('rabbit', true);
+  spawnCritter('squirrel', false);
+}
+
+function triggerBearMaulScare() {
+  gameState = 'MAUL_SCARE';
+  clearAllTargets();
+  if (bearMaulScare) {
+    bearMaulScare.trigger(camera);
+  }
+  sound.playPenaltyBuzzer();
+
+  if (network.isHost) {
+    network.broadcast({ type: 'fx', fxType: 'bear_maul' });
+  }
+}
+
+function finalizeMaulGameOver() {
+  gameState = 'GAME_OVER';
+  const statusText = 'MAULED BY THE GRIZZLY! SHOOT PADDLE TO RETRY!';
+  scoreboard.setTargetVisible(true, 'RETRY', 2.0);
+  scoreboard.setData({
+    round: 'MAULED!',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText,
+    statusColor: '#ef4444',
+  });
+
+  if (network.isHost) {
+    network.broadcast({
+      type: 'state',
+      gameState,
+      roundTimer: 0,
+      scores: playerScores,
+      pops: playerPops,
+      statusText,
+      statusColor: '#ef4444',
+      roundHeader: 'MAULED!',
+    });
+  }
+}
+
+function handleStartTargetHit() {
+  if (!scoreboard || !scoreboard.isTargetActive()) return;
+  const targetPos = scoreboard.getTargetWorldPosition();
+  scoreboard.triggerPaddleFlip();
+  particles.spawnWoodSplinters(targetPos, new THREE.Vector3(0, 0, -1), 18, 8, 0.9);
+  particles.spawnSawdustPuff(targetPos, 5);
+  sound.playWoodShatter();
+
+  if (!network.isHost) return;
+  if (gameState === 'IDLE' || gameState === 'GAME_OVER' || gameState === 'MATCH_COMPLETE') {
+    startMatch();
+  }
+}
+
+// --- Synchronized FX ---
+function executeFx(fx) {
+  const point = fx.point ? new THREE.Vector3(...fx.point) : new THREE.Vector3();
+  const dir = fx.direction ? new THREE.Vector3(...fx.direction) : new THREE.Vector3(0, 0, -1);
+
+  if (fx.fxType === 'bear_maul') {
+    if (bearMaulScare) bearMaulScare.trigger(camera);
+    sound.playPenaltyBuzzer();
     return;
   }
 
-  const sessionInit =
-    mode === 'immersive-ar'
-      ? { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'hit-test'] }
-      : { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
+  if (fx.fxType === 'scenery_hit') {
+    particles.spawnWoodSplinters(point, dir.clone().negate(), 12, 5, 0.75);
+    particles.spawnSawdustPuff(point, 4);
+    sound.playWoodCrack();
+    return;
+  }
 
-  try {
-    const session = await navigator.xr.requestSession(mode, sessionInit);
-    currentSession = session;
+  if (fx.fxType === 'target_hit') {
+    particles.spawnWoodSplinters(point, dir, 18, 8, 0.9);
+    particles.spawnSawdustPuff(point, 5);
+    sound.playWoodShatter();
+    return;
+  }
 
-    const isAR = mode === 'immersive-ar';
-    scene.background = isAR ? null : vrBgColor;
-    grid.visible = !isAR;
+  if (fx.fxType === 'kill') {
+    const splinters = fx.kind === 'bear' ? 52 : 30;
+    const chips = fx.kind === 'bear' ? 22 : 12;
+    particles.spawnWoodSplinters(point, dir, splinters, chips, fx.kind === 'bear' ? 1.35 : 1.1);
+    particles.spawnSawdustPuff(point, fx.kind === 'bear' ? 12 : 7);
+    if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#fbbf24');
 
-    session.addEventListener('end', () => {
-      currentSession = null;
-      scene.background = vrBgColor;
-      grid.visible = true;
-      statusEl.textContent = 'XR session ended.';
+    sound.playWoodShatter();
+    sound.playWoodClatter();
+    if (fx.kind === 'doe') {
+      sound.playPenaltyBuzzer();
+    } else if (fx.kind === 'bear') {
+      sound.playRoundComplete();
+    } else if (fx.isBonus) {
+      sound.playBonusDing();
+    }
+  } else if (fx.fxType === 'wound') {
+    particles.spawnWoodSplinters(point, dir, 18, 7, 0.95);
+    particles.spawnSawdustPuff(point, 5);
+    if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#f59e0b');
+    if (fx.sound === 'wood_shatter') sound.playWoodShatter();
+    else sound.playWoodCrack();
+  } else if (fx.fxType === 'tracer' && fx.origin && fx.hitPoint) {
+    const cfg = PLAYER_CONFIGS[fx.playerId] || PLAYER_CONFIGS[1];
+    pistol.spawnRemoteTracer(
+      new THREE.Vector3(...fx.origin),
+      new THREE.Vector3(...fx.hitPoint),
+      cfg.colorHex
+    );
+  }
+}
+
+function resolveShotAuthoritatively(shot) {
+  if (!network.isHost) return;
+  const cfg = PLAYER_CONFIGS[shot.playerId] || PLAYER_CONFIGS[1];
+
+  if (shot.hitStartTarget && scoreboard && scoreboard.isTargetActive()) {
+    handleStartTargetHit();
+    network.broadcast({
+      type: 'fx',
+      playerId: shot.playerId,
+      fxType: 'target_hit',
+      point: shot.hitPoint,
+      direction: shot.direction,
+    });
+    return;
+  }
+
+  if (shot.targetId) {
+    const animal = targets.find((a) => a.networkId === shot.targetId);
+    if (animal && animal.isAlive) {
+      const hitPt = shot.hitPoint ? new THREE.Vector3(...shot.hitPoint) : null;
+      const dir = shot.direction ? new THREE.Vector3(...shot.direction) : new THREE.Vector3(0, 0, -1);
+      const popData = animal.pop(shot.part || 'body', hitPt, dir, particles, shot.pieceName || null);
+
+      if (popData) {
+        playerScores[shot.playerId] = (playerScores[shot.playerId] || 0) + popData.points;
+        if (popData.isKilled) {
+          playerPops[shot.playerId] = (playerPops[shot.playerId] || 0) + 1;
+        }
+
+        if (popData.kind === 'bear' && popData.isFatal) {
+          network.activePlayers.forEach((pid) => {
+            playerScores[pid] = (playerScores[pid] || 0) + 200;
+          });
+        }
+
+        const fxPayload = {
+          type: 'fx',
+          playerId: shot.playerId,
+          fxType: popData.isKilled ? 'kill' : 'wound',
+          point: [popData.position.x, popData.position.y, popData.position.z],
+          direction: shot.direction,
+          text: `${cfg.label}: ${popData.bonusText}`,
+          textColor: popData.textColor || cfg.colorCss,
+          origin: shot.origin,
+          hitPoint: shot.hitPoint,
+          isBuck: popData.isBuck,
+          isBonus: popData.isBonus,
+          sound: popData.sound,
+          kind: popData.kind,
+        };
+
+        executeFx(fxPayload);
+        network.broadcast(fxPayload);
+
+        if ((gameState === 'BONUS_1' || gameState === 'ROUND_1') && popData.isBonus) {
+          spawnCritter(null, gameState === 'BONUS_1' || Math.random() < 0.45);
+        }
+
+        if (popData.kind === 'bear' && popData.isFatal) {
+          pendingBonusTimeout = setTimeout(() => {
+            pendingBonusTimeout = null;
+            if (gameState === 'BOSS_1') startBonusRound();
+          }, 1100);
+        }
+        return;
+      }
+    }
+  }
+
+  if (shot.hitScenery) {
+    const fxPayload = {
+      type: 'fx',
+      playerId: shot.playerId,
+      fxType: 'scenery_hit',
+      point: shot.hitPoint,
+      direction: shot.direction,
+    };
+    executeFx(fxPayload);
+    network.broadcast(fxPayload);
+    return;
+  }
+
+  network.broadcast({
+    type: 'fx',
+    playerId: shot.playerId,
+    fxType: 'tracer',
+    origin: shot.origin,
+    hitPoint: shot.hitPoint,
+  });
+}
+
+function handleShot() {
+  sound.ensureContext();
+  if (!pistol) return;
+
+  const sceneryMeshes = stage ? stage.getSceneryMeshes() : [];
+  const hit = pistol.fire(targets, scoreboard ? scoreboard.targetHitbox : null, sceneryMeshes);
+  const ray = pistol.getMuzzleRay();
+  const origin = [ray.origin.x, ray.origin.y, ray.origin.z];
+  const dir = [ray.direction.x, ray.direction.y, ray.direction.z];
+  const hitPoint =
+    hit && hit.point
+      ? [hit.point.x, hit.point.y, hit.point.z]
+      : [
+          ray.origin.x + ray.direction.x * 20.0,
+          ray.origin.y + ray.direction.y * 20.0,
+          ray.origin.z + ray.direction.z * 20.0,
+        ];
+
+  const shotPayload = {
+    type: 'shot',
+    playerId: network.playerId,
+    targetId: hit && hit.type === 'animal' ? hit.animal.networkId : null,
+    part: hit && hit.type === 'animal' ? hit.part : null,
+    pieceName: hit && hit.type === 'animal' ? hit.pieceName : null,
+    hitStartTarget: Boolean(hit && hit.type === 'start_target'),
+    hitScenery: Boolean(hit && hit.type === 'scenery'),
+    origin,
+    direction: dir,
+    hitPoint,
+  };
+
+  if (network.isHost) {
+    resolveShotAuthoritatively(shotPayload);
+  } else {
+    network.sendToHost(shotPayload);
+  }
+}
+
+network.onShot = (shot) => {
+  if (network.isHost) resolveShotAuthoritatively(shot);
+};
+network.onFx = (fx) => executeFx(fx);
+network.onPose = (data) => {
+  const avatar = remoteAvatars.get(data.playerId);
+  if (avatar) avatar.updatePose(data);
+};
+network.onStateSnapshot = (snap) => {
+  if (snap.type === 'state') {
+    gameState = snap.gameState;
+    roundTimer = snap.roundTimer;
+    if (snap.scores) playerScores = { ...playerScores, ...snap.scores };
+    if (snap.pops) playerPops = { ...playerPops, ...snap.pops };
+    if (scoreboard) {
+      scoreboard.setData({
+        round: snap.roundHeader,
+        scores: playerScores,
+        allPops: playerPops,
+        score: playerScores[network.playerId] || 0,
+        pops: playerPops[network.playerId] || 0,
+        timeLeft: roundTimer,
+        statusText: snap.statusText,
+        statusColor: snap.statusColor || '#f5d08a',
+      });
+    }
+    return;
+  }
+
+  if (snap.type === 'sync' && snap.entities) {
+    const activeIds = new Set();
+    snap.entities.forEach((e) => {
+      activeIds.add(e.id);
+      let a = guestEntities.get(e.id);
+      if (!a) {
+        if (e.kind === 'buck' || e.kind === 'doe') {
+          a = new WoodenDeer({ isBuck: e.isBuck, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'bear') {
+          a = new WoodenBear({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length });
+          activeBoss = a;
+        } else if (e.kind === 'squirrel') {
+          a = new WoodenSquirrel({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'rabbit') {
+          a = new WoodenRabbit({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        }
+        if (a) {
+          a.networkId = e.id;
+          scene.add(a.group);
+          targets.push(a);
+          guestEntities.set(e.id, a);
+        }
+      }
+      if (a) {
+        a.group.position.set(e.x, e.y, e.z);
+        if (e.hp !== undefined && a.setHp) a.setHp(e.hp, e.maxHp);
+      }
     });
 
-    await renderer.xr.setSession(session);
-    statusEl.textContent = `Running in ${isAR ? 'AR (Passthrough)' : 'VR'} mode.`;
-  } catch (err) {
-    statusEl.textContent = `Failed to start ${mode}: ${err.message}`;
+    for (const [id, a] of guestEntities.entries()) {
+      if (!activeIds.has(id)) {
+        a.destroy(scene);
+        const idx = targets.indexOf(a);
+        if (idx !== -1) targets.splice(idx, 1);
+        guestEntities.delete(id);
+      }
+    }
   }
-}
+};
 
-async function checkXRSupport() {
-  if (!navigator.xr) {
-    statusEl.textContent = 'WebXR not available in this browser (open on Quest 3 over HTTPS).';
-    return;
+network.onPlayersChanged = (activePlayers, localId) => {
+  updatePlayerRigLane(localId);
+  slotP1.className = `slot-badge p1 ${activePlayers.includes(1) ? '' : 'waiting'}`;
+  slotP1.innerHTML = `<span class="dot"></span> P1 ${activePlayers.includes(1) ? 'Ready' : 'Open'}`;
+  slotP2.className = `slot-badge p2 ${activePlayers.includes(2) ? '' : 'waiting'}`;
+  slotP2.innerHTML = `<span class="dot"></span> P2 ${activePlayers.includes(2) ? 'Ready' : 'Open'}`;
+  slotP3.className = `slot-badge p3 ${activePlayers.includes(3) ? '' : 'waiting'}`;
+  slotP3.innerHTML = `<span class="dot"></span> P3 ${activePlayers.includes(3) ? 'Ready' : 'Open'}`;
+
+  if (scoreboard) {
+    scoreboard.setData({
+      isMultiplayer: network.isMultiplayer,
+      localPlayerId: localId,
+      activePlayers,
+      roomCode: network.roomCode,
+    });
   }
-  const [vrOk, arOk] = await Promise.all([
-    navigator.xr.isSessionSupported('immersive-vr'),
-    navigator.xr.isSessionSupported('immersive-ar'),
-  ]);
-  btnVR.disabled = !vrOk;
-  btnAR.disabled = !arOk;
-  statusEl.textContent =
-    vrOk || arOk
-      ? `Ready — VR: ${vrOk ? 'yes' : 'no'}, AR: ${arOk ? 'yes' : 'no'}`
-      : 'No VR/AR headset detected (previewing in desktop mode).';
-}
+};
+network.onStatusChange = (msg) => {
+  if (statusEl) statusEl.textContent = msg;
+};
 
-btnVR.addEventListener('click', () => startXR('immersive-vr'));
-btnAR.addEventListener('click', () => startXR('immersive-ar'));
-checkXRSupport();
+// --- Lobby Buttons ---
+btnSolo.addEventListener('click', () => {
+  btnSolo.classList.add('active');
+  btnHost.classList.remove('active');
+  btnJoin.classList.remove('active');
+  joinContainer.style.display = 'none';
+  roomBanner.style.display = 'none';
+  network.initSolo();
+});
 
-// --- Gemini Helper (calls local Vite /api/gemini -> Vertex AI) ---
-export async function askGemini(prompt, { model, systemInstruction } = {}) {
-  const endpoint = import.meta.env.VITE_GEMINI_API_URL || '/api/gemini';
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, model, systemInstruction }),
-  });
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error('No Gemini backend connected (set VITE_GEMINI_API_URL to a Cloud Run endpoint for GitHub Pages, or run npm run dev locally).');
-  }
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data.text;
-}
-
-btnGemini.addEventListener('click', async () => {
-  btnGemini.disabled = true;
-  statusEl.textContent = 'Calling Gemini…';
+btnHost.addEventListener('click', async () => {
+  btnHost.classList.add('active');
+  btnSolo.classList.remove('active');
+  btnJoin.classList.remove('active');
+  joinContainer.style.display = 'none';
   try {
-    const reply = await askGemini('Give a fun 1-sentence idea for a Meta Quest 3 mini-game.');
-    statusEl.textContent = reply;
+    const code = await network.hostRoom();
+    roomBanner.style.display = 'flex';
+    roomCodeVal.textContent = code;
+    roomRole.textContent = 'Hosting (Center P1 Gold)';
   } catch (err) {
-    statusEl.textContent = `Gemini error: ${err.message}`;
-  } finally {
-    btnGemini.disabled = false;
+    alert(`Could not host: ${err.message}`);
+    btnSolo.click();
   }
 });
 
-// --- Resize & Render Loop ---
+btnJoin.addEventListener('click', () => {
+  btnJoin.classList.add('active');
+  btnSolo.classList.remove('active');
+  btnHost.classList.remove('active');
+  joinContainer.style.display = 'flex';
+  roomBanner.style.display = 'none';
+  roomInput.focus();
+});
+
+async function submitJoinRoom() {
+  const code = roomInput.value.trim();
+  if (code.length !== 4) {
+    alert('Please enter a 4-digit Room Code.');
+    return;
+  }
+  try {
+    const assigned = await network.joinRoom(code);
+    roomBanner.style.display = 'flex';
+    roomCodeVal.textContent = code;
+    roomRole.textContent = `Player ${assigned}`;
+    joinContainer.style.display = 'none';
+  } catch (err) {
+    alert(`Failed to join: ${err.message}`);
+  }
+}
+
+btnConnect.addEventListener('click', submitJoinRoom);
+roomInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') submitJoinRoom();
+});
+
+// --- Mouse Controls ---
+const mouseRaycaster = new THREE.Raycaster();
+const mouseCoords = new THREE.Vector2();
+const aimPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 8.2);
+const aimIntersection = new THREE.Vector3();
+
+window.addEventListener('mousemove', (e) => {
+  if (renderer.xr.isPresenting) return;
+  if (crosshairEl) {
+    crosshairEl.style.left = `${e.clientX}px`;
+    crosshairEl.style.top = `${e.clientY}px`;
+  }
+  mouseCoords.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouseCoords.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  mouseRaycaster.setFromCamera(mouseCoords, camera);
+  if (mouseRaycaster.ray.intersectPlane(aimPlane, aimIntersection)) {
+    if (pistol) pistol.setDesktopAim(aimIntersection);
+  }
+});
+
+window.addEventListener('pointerdown', (e) => {
+  if (renderer.xr.isPresenting) return;
+  if (e.button === 0 && !e.target.closest('#hud')) {
+    handleShot();
+  }
+});
+
+// --- WebXR Both-Hand Controllers ---
+let activeSession = null;
+let controller0 = null;
+let controller1 = null;
+let activeController = null;
+let userPinnedHand = false;
+const controllerMeta = new Map();
+
+function attachPistolToController(ctrl) {
+  if (!ctrl) return;
+  activeController = ctrl;
+  const meta = controllerMeta.get(ctrl);
+  if (pistol) pistol.attachToController(ctrl, meta ? meta.handedness : 'right');
+}
+
+function registerXRController(ctrl) {
+  ctrl.addEventListener('connected', (event) => {
+    const handedness = event.data && event.data.handedness ? event.data.handedness : 'unknown';
+    controllerMeta.set(ctrl, { handedness, connected: true });
+    if (activeSession && (!activeController || (handedness === 'right' && !userPinnedHand))) {
+      attachPistolToController(ctrl);
+    }
+  });
+
+  ctrl.addEventListener('disconnected', () => {
+    const meta = controllerMeta.get(ctrl);
+    if (meta) meta.connected = false;
+    if (ctrl === activeController) {
+      activeController = null;
+      userPinnedHand = false;
+      const other = [controller0, controller1].find((c) => {
+        const m = controllerMeta.get(c);
+        return c !== ctrl && m && m.connected;
+      });
+      if (other) attachPistolToController(other);
+    }
+  });
+
+  ctrl.addEventListener('squeezestart', () => {
+    if (ctrl !== activeController) {
+      userPinnedHand = true;
+      attachPistolToController(ctrl);
+    }
+  });
+
+  ctrl.addEventListener('selectstart', () => {
+    if (ctrl !== activeController) {
+      userPinnedHand = true;
+      attachPistolToController(ctrl);
+    }
+    handleShot();
+  });
+
+  playerRig.add(ctrl);
+}
+
+function setupXRControllers() {
+  controller0 = renderer.xr.getController(0);
+  controller1 = renderer.xr.getController(1);
+  registerXRController(controller0);
+  registerXRController(controller1);
+
+  renderer.xr.addEventListener('sessionstart', () => {
+    activeSession = renderer.xr.getSession();
+    if (renderer.xr.setFoveation) renderer.xr.setFoveation(1.0);
+    const rightCtrl = [controller0, controller1].find((c) => {
+      const m = controllerMeta.get(c);
+      return m && m.connected && m.handedness === 'right';
+    });
+    const anyCtrl = [controller0, controller1].find((c) => {
+      const m = controllerMeta.get(c);
+      return m && m.connected;
+    });
+    attachPistolToController(rightCtrl || anyCtrl || controller0);
+    if (crosshairEl) crosshairEl.style.display = 'none';
+  });
+
+  renderer.xr.addEventListener('sessionend', () => {
+    activeSession = null;
+    activeController = null;
+    userPinnedHand = false;
+    if (pistol) pistol.attachToDesktop();
+    if (crosshairEl) crosshairEl.style.display = 'block';
+  });
+}
+
+async function checkXRSupport() {
+  if ('xr' in navigator) {
+    try {
+      const arSupported = await navigator.xr.isSessionSupported('immersive-ar');
+      const vrSupported = await navigator.xr.isSessionSupported('immersive-vr');
+      if (btnAR) {
+        btnAR.disabled = !arSupported;
+        if (arSupported) btnAR.textContent = 'Enter AR (Passthrough)';
+      }
+      if (btnVR) {
+        btnVR.disabled = !vrSupported;
+        if (vrSupported) btnVR.textContent = 'Enter VR';
+      }
+      if (statusEl) {
+        statusEl.textContent =
+          arSupported || vrSupported ? 'Meta Quest ready. Enter AR or play Desktop.' : 'Desktop browser mode active.';
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = 'Desktop browser mode active.';
+    }
+  } else if (statusEl) {
+    statusEl.textContent = 'Desktop browser mode active.';
+  }
+}
+
+async function startXRSession(mode = 'immersive-ar') {
+  if (!navigator.xr) return;
+  try {
+    const session = await navigator.xr.requestSession(mode, {
+      requiredFeatures: ['local-floor'],
+      optionalFeatures: ['dom-overlay', 'hand-tracking'],
+      domOverlay: { root: document.body },
+    });
+    renderer.xr.setSession(session);
+  } catch (err) {
+    console.warn(`Could not start ${mode}:`, err);
+  }
+}
+
+if (btnAR) btnAR.addEventListener('click', () => startXRSession('immersive-ar'));
+if (btnVR) btnVR.addEventListener('click', () => startXRSession('immersive-vr'));
+
+// --- Main Loop (Single AnimationLoop Registration) ---
+let lastFrameTime = performance.now();
+let elapsedTime = 0;
+let syncTimer = 0;
+let poseTimer = 0;
+const _tmpCamPos = new THREE.Vector3();
+const _tmpCamQuat = new THREE.Quaternion();
+const _tmpPistolPos = new THREE.Vector3();
+const _tmpPistolQuat = new THREE.Quaternion();
+
+function animate(currentTime) {
+  const now = typeof currentTime === 'number' && currentTime > 0 ? currentTime : performance.now();
+  const dt = Math.max(0, Math.min((now - lastFrameTime) * 0.001, 0.08));
+  lastFrameTime = now;
+  elapsedTime += dt;
+
+  if (network.isHost) {
+    if (gameState === 'ROUND_1' || gameState === 'BONUS_1') {
+      roundTimer -= dt;
+      const sec = Math.ceil(roundTimer);
+      if (sec <= 5 && sec > 0 && sec !== lastTickSecond) {
+        lastTickSecond = sec;
+        sound.playCountdownTick();
+      }
+      if (roundTimer <= 0) {
+        roundTimer = 0;
+        if (gameState === 'ROUND_1') startBossAttack();
+        else finishMatch();
+      }
+    }
+
+    if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
+      let deerCount = 0;
+      let critterCount = 0;
+      targets.forEach((a) => {
+        if (!a.isAlive) return;
+        if (a.kind === 'buck' || a.kind === 'doe') deerCount++;
+        else if (a.kind === 'squirrel' || a.kind === 'rabbit') critterCount++;
+      });
+      if (deerCount < 2) spawnDeer(Math.random() < 0.55);
+      if (critterCount < 2) spawnCritter(null, Math.random() < 0.5);
+    } else if (gameState === 'ROUND_1') {
+      let deerCount = 0;
+      let critterCount = 0;
+      targets.forEach((a) => {
+        if (!a.isAlive) return;
+        if (a.kind === 'buck' || a.kind === 'doe') deerCount++;
+        else if (a.kind === 'squirrel' || a.kind === 'rabbit') critterCount++;
+      });
+      if (deerCount < 4) spawnDeer(Math.random() < 0.65);
+      if (critterCount < 3) spawnCritter(null, Math.random() < 0.45);
+    } else if (gameState === 'BONUS_1') {
+      const alive = targets.filter((a) => a.isAlive).length;
+      if (alive < 7) spawnCritter(null, Math.random() < 0.55);
+    }
+  }
+
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const t = targets[i];
+    t.update(dt);
+    if (!t.isAlive) {
+      t.destroy(scene);
+      targets.splice(i, 1);
+    }
+  }
+
+  // Bear Counter Breach -> Trigger Scary Jumpscare Maul!
+  if (network.isHost && gameState === 'BOSS_1' && activeBoss && activeBoss.isAlive) {
+    if (activeBoss.hasReachedCounter) {
+      triggerBearMaulScare();
+    }
+  }
+
+  if (gameState === 'MAUL_SCARE' && bearMaulScare) {
+    bearMaulScare.update(dt, camera);
+    if (bearMaulScare.isDone) {
+      finalizeMaulGameOver();
+    }
+  }
+
+  const sceneryMeshes = stage ? stage.getSceneryMeshes() : [];
+  if (pistol) pistol.update(dt, targets, scoreboard ? scoreboard.targetHitbox : null, sceneryMeshes);
+  if (particles) particles.update(dt);
+  if (scoreboard) {
+    scoreboard.setData({
+      scores: playerScores,
+      allPops: playerPops,
+      score: playerScores[network.playerId] || 0,
+      pops: playerPops[network.playerId] || 0,
+      timeLeft: roundTimer,
+    });
+    scoreboard.update(dt);
+  }
+  if (counter) counter.update(elapsedTime);
+  if (stage) stage.update(elapsedTime);
+
+  remoteAvatars.forEach((avatar) => avatar.tick());
+
+  if (network.isMultiplayer) {
+    syncTimer += dt;
+    if (network.isHost && syncTimer >= 0.05) {
+      syncTimer = 0;
+      const entitySnapshots = targets.map((a) => ({
+        id: a.networkId,
+        kind: a.kind,
+        isBuck: a.isBuck,
+        mode: a.mode,
+        x: a.group.position.x,
+        y: a.group.position.y,
+        z: a.group.position.z,
+        hp: a.hp,
+        maxHp: a.maxHp,
+      }));
+      network.broadcast({ type: 'sync', entities: entitySnapshots });
+      network.broadcast({
+        type: 'state',
+        gameState,
+        roundTimer,
+        scores: playerScores,
+        pops: playerPops,
+      });
+    }
+
+    poseTimer += dt;
+    if (poseTimer >= 0.033) {
+      poseTimer = 0;
+      camera.getWorldPosition(_tmpCamPos);
+      camera.getWorldQuaternion(_tmpCamQuat);
+      if (pistol) {
+        pistol.group.getWorldPosition(_tmpPistolPos);
+        pistol.group.getWorldQuaternion(_tmpPistolQuat);
+      }
+      network.broadcast({
+        type: 'pose',
+        playerId: network.playerId,
+        cameraPos: [_tmpCamPos.x, _tmpCamPos.y, _tmpCamPos.z],
+        cameraRot: [_tmpCamQuat.x, _tmpCamQuat.y, _tmpCamQuat.z, _tmpCamQuat.w],
+        pistolPos: [_tmpPistolPos.x, _tmpPistolPos.y, _tmpPistolPos.z],
+        pistolRot: [_tmpPistolQuat.x, _tmpPistolQuat.y, _tmpPistolQuat.z, _tmpPistolQuat.w],
+      });
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-renderer.setAnimationLoop((_, frame) => {
-  cube.rotation.x += 0.008;
-  cube.rotation.y += 0.012;
-  renderer.render(scene, camera);
+async function boot() {
+  if (statusEl) statusEl.textContent = 'Loading painted wood gallery cutouts…';
+  try {
+    await loadAllAssets();
+  } catch (err) {
+    console.warn('[Assets] Preload warning:', err);
+  }
+
+  stage = new WoodenStage(scene);
+  counter = new WoodenCounter(scene);
+  scoreboard = new Scoreboard(scene);
+  pistol = new VintagePistol(scene, camera);
+  particles = new WoodParticleManager(scene);
+  bearMaulScare = new BearMaulScare(scene);
+
+  pistol.attachToDesktop();
+  setupXRControllers();
+  checkXRSupport();
+
+  sound.init();
+  sound.setBiomeAmbience();
+
+  spawnDeer(true);
+  spawnDeer(false);
+  spawnCritter('rabbit', true);
+  spawnCritter('squirrel', false);
+
+  lastFrameTime = performance.now();
+  renderer.setAnimationLoop(animate);
+}
+
+boot().catch((err) => {
+  console.error('[Boot] Initialization error:', err);
 });

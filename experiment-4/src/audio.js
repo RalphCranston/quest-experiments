@@ -1,0 +1,465 @@
+// Web Audio API Sound Engine for Timberline Shooting Gallery
+// Combines real ElevenLabs MP3 recordings (14 files in public/audio/) with procedural Web Audio fallbacks.
+
+const AUDIO_FILES = [
+  'pistol_shot',
+  'round_start',
+  'round_complete',
+  'countdown_tick',
+  'penalty_buzzer',
+  'bonus_ding',
+  'ambience_temperate',
+  'bear_roar',
+  'bear_attack',
+  'wood_crack',
+  'wood_shatter',
+  'wood_clatter',
+  'hinge_popup',
+  'track_rumble',
+];
+
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.noiseBuffer = null;
+
+    this.audioBuffers = new Map();
+    this.loadingPromises = new Map();
+
+    this.activeBiome = 'temperate';
+    this.currentAmbienceSource = null;
+    this.currentAmbienceGain = null;
+    this.isAmbienceRunning = false;
+    this.proceduralAmbienceActive = false;
+    this.proceduralWindSource = null;
+    this.proceduralWindGain = null;
+
+    this.init = this.init.bind(this);
+    this.ensureContext = this.ensureContext.bind(this);
+    this.setBiomeAmbience = this.setBiomeAmbience.bind(this);
+  }
+
+  init() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume();
+      }
+      return;
+    }
+    if (typeof window === 'undefined') return;
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    this.ctx = new AudioContextClass();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.setValueAtTime(0.75, this.ctx.currentTime);
+    this.masterGain.connect(this.ctx.destination);
+
+    const bufferSize = this.ctx.sampleRate;
+    this.noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = this.noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    this._preloadAllAudio();
+  }
+
+  ensureContext() {
+    this.init();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+
+  _preloadAllAudio() {
+    if (typeof window === 'undefined' || typeof fetch === 'undefined' || !this.ctx) return;
+
+    AUDIO_FILES.forEach((name) => {
+      if (this.audioBuffers.has(name) || this.loadingPromises.has(name)) return;
+
+      const p = fetch(`./audio/${name}.mp3`)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buf) => this.ctx.decodeAudioData(buf))
+        .then((decoded) => {
+          this.audioBuffers.set(name, decoded);
+          if (name === 'ambience_temperate' && this.isAmbienceRunning && !this.currentAmbienceSource) {
+            this._startAmbienceTrack(0.24, 1.0);
+          }
+        })
+        .catch(() => {
+          // Silent fallback to procedural Web Audio synths
+        });
+
+      this.loadingPromises.set(name, p);
+    });
+  }
+
+  playSample(name, { volume = 1.0, playbackRate = 1.0, loop = false } = {}) {
+    this.ensureContext();
+    if (!this.ctx) return false;
+
+    const buffer = this.audioBuffers.get(name);
+    if (!buffer) return false;
+
+    try {
+      const now = this.ctx.currentTime;
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.setValueAtTime(playbackRate, now);
+      source.loop = loop;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(volume, now);
+
+      source.connect(gain);
+      gain.connect(this.masterGain);
+
+      if (!loop) {
+        source.onended = () => {
+          try {
+            source.disconnect();
+            gain.disconnect();
+          } catch (_) {}
+        };
+      }
+
+      source.start(now);
+      return { source, gain };
+    } catch (_) {
+      return false;
+    }
+  }
+
+  setBiomeAmbience() {
+    this.ensureContext();
+    if (!this.ctx) return;
+    if (this.currentAmbienceSource && this.isAmbienceRunning) return;
+    this._startAmbienceTrack(0.24, 1.2);
+  }
+
+  _startAmbienceTrack(targetGain = 0.24, fadeDuration = 1.2) {
+    if (!this.ctx) return;
+    this.isAmbienceRunning = true;
+
+    const buffer = this.audioBuffers.get('ambience_temperate');
+    if (buffer) {
+      if (this.proceduralAmbienceActive) {
+        try {
+          if (this.proceduralWindSource) {
+            this.proceduralWindSource.stop();
+            this.proceduralWindSource.disconnect();
+          }
+          if (this.proceduralWindGain) this.proceduralWindGain.disconnect();
+        } catch (_) {}
+        this.proceduralWindSource = null;
+        this.proceduralWindGain = null;
+        this.proceduralAmbienceActive = false;
+      }
+
+      try {
+        const now = this.ctx.currentTime;
+        const source = this.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(targetGain, now + fadeDuration);
+
+        source.connect(gain);
+        gain.connect(this.masterGain);
+        source.start(now);
+
+        this.currentAmbienceSource = source;
+        this.currentAmbienceGain = gain;
+      } catch (_) {}
+    } else if (!this.proceduralAmbienceActive) {
+      this._startProceduralWoodlandAmbience();
+    }
+  }
+
+  // --- Gameplay Sound Effects ---
+  playPistolShot() {
+    const rate = 0.96 + Math.random() * 0.08;
+    if (this.playSample('pistol_shot', { volume: 0.92, playbackRate: rate })) return;
+    this._synthPistolShot();
+  }
+
+  playCorkPop() {
+    this.playPistolShot();
+  }
+
+  playWoodCrack() {
+    const rate = 0.94 + Math.random() * 0.14;
+    if (this.playSample('wood_crack', { volume: 0.95, playbackRate: rate })) return;
+    this._synthWoodCrack();
+  }
+
+  playWoodShatter() {
+    const rate = 0.95 + Math.random() * 0.10;
+    if (this.playSample('wood_shatter', { volume: 1.0, playbackRate: rate })) return;
+    this._synthWoodShatter();
+  }
+
+  playWoodClatter() {
+    const rate = 0.92 + Math.random() * 0.16;
+    if (this.playSample('wood_clatter', { volume: 0.78, playbackRate: rate })) return;
+    this._synthWoodClatter();
+  }
+
+  playHingePopup() {
+    const rate = 0.94 + Math.random() * 0.12;
+    if (this.playSample('hinge_popup', { volume: 0.72, playbackRate: rate })) return;
+    this._synthHingePopup();
+  }
+
+  playTrackRumble() {
+    const rate = 0.95 + Math.random() * 0.10;
+    if (this.playSample('track_rumble', { volume: 0.65, playbackRate: rate })) return;
+    this._synthTrackRumble();
+  }
+
+  playBonusDing() {
+    if (this.playSample('bonus_ding', { volume: 0.82 })) return;
+    this._synthTone(1174.6, 0.35, 0.25);
+  }
+
+  playRoundStart() {
+    if (this.playSample('round_start', { volume: 0.95 })) return;
+    this._synthTone(523.25, 0.4, 0.3);
+  }
+
+  playStartFanfare() {
+    this.playRoundStart();
+  }
+
+  playRoundComplete() {
+    if (this.playSample('round_complete', { volume: 0.95 })) return;
+    this._synthTone(784.0, 0.6, 0.35);
+  }
+
+  playCountdownTick() {
+    if (this.playSample('countdown_tick', { volume: 0.75 })) return;
+    this._synthTone(920, 0.04, 0.18);
+  }
+
+  playTick() {
+    this.playCountdownTick();
+  }
+
+  playPenaltyBuzzer() {
+    if (this.playSample('penalty_buzzer', { volume: 0.95 })) return;
+    this._synthBuzzer();
+  }
+
+  playEliminatedBuzzer() {
+    this.playPenaltyBuzzer();
+  }
+
+  playBearRoar() {
+    if (this.playSample('bear_roar', { volume: 1.0 })) return;
+    this._synthBearRoar();
+  }
+
+  playBearAttack() {
+    if (this.playSample('bear_attack', { volume: 1.1 })) return;
+    this._synthBearRoar();
+  }
+
+  // --- Procedural Web Audio Fallbacks ---
+  _synthPistolShot() {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1100, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + 0.09);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.85, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.onended = () => {
+      try {
+        noise.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch (_) {}
+    };
+    noise.start(now);
+    noise.stop(now + 0.1);
+  }
+
+  _synthWoodCrack() {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.06);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.75, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  _synthWoodShatter() {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.035;
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(900 + i * 450, t);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.7, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      noise.start(t);
+      noise.stop(t + 0.15);
+    }
+  }
+
+  _synthWoodClatter() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    [0.0, 0.09, 0.21, 0.34].forEach((offset, idx) => {
+      const t = now + offset;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(420 - idx * 45, t);
+      osc.frequency.exponentialRampToValueAtTime(180, t + 0.04);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.22 / (idx + 1), t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.06);
+    });
+  }
+
+  _synthHingePopup() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.linearRampToValueAtTime(680, now + 0.035);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.35, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  _synthTrackRumble() {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.36);
+  }
+
+  _synthTone(freq, dur, vol) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  _synthBuzzer() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.linearRampToValueAtTime(80, now + 0.5);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.52);
+  }
+
+  _synthBearRoar() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(68, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 1.1);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(480, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.65, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 1.12);
+  }
+
+  _startProceduralWoodlandAmbience() {
+    if (!this.ctx || this.proceduralAmbienceActive) return;
+    this.proceduralAmbienceActive = true;
+    try {
+      const windSource = this.ctx.createBufferSource();
+      windSource.buffer = this.noiseBuffer;
+      windSource.loop = true;
+      const windFilter = this.ctx.createBiquadFilter();
+      windFilter.type = 'bandpass';
+      windFilter.frequency.setValueAtTime(340, this.ctx.currentTime);
+      const windGain = this.ctx.createGain();
+      windGain.gain.setValueAtTime(0.035, this.ctx.currentTime);
+      windSource.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(this.masterGain);
+      windSource.start();
+      this.proceduralWindSource = windSource;
+      this.proceduralWindGain = windGain;
+    } catch (_) {}
+  }
+}
+
+export const sound = new SoundEngine();

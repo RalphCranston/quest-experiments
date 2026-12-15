@@ -26,6 +26,7 @@ const NOTE_TOKEN_TO_PC = {
 const SYSTEM_INSTRUCTION = `You are a concise, encouraging VR guitar music theory tutor inside "Fretboard Theory Studio VR".
 Reply ONLY with raw JSON (no markdown fences, no extra text) using this schema:
 {
+  "transcript": "Optional short summary of what the user asked (required if answering audio)",
   "headline": "Short title under 44 chars, e.g. Gdim (G Diminished)",
   "explanation": "1-2 clear sentences explaining how it is built and why it is named that way.",
   "memoryTrick": "1 short practical guitar memory shortcut.",
@@ -344,6 +345,137 @@ export async function askGeminiTutor(question) {
   } catch {
     return parseGuitarQuestionLocally(question);
   }
+}
+
+export async function askGeminiAudio(audioBase64, audioMimeType = 'audio/webm') {
+  const endpoint = import.meta.env.VITE_GEMINI_API_URL || '/api/gemini';
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Listen to this spoken guitar music theory question and answer strictly in the JSON format.',
+        audioBase64,
+        audioMimeType,
+        systemInstruction: SYSTEM_INSTRUCTION,
+      }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        headline: 'Voice Gemini Requires Live Server',
+        explanation: 'Live voice-to-Gemini needs local dev (npm run dev:3) or a Cloud Run endpoint. Use the 3D Keyboard or Quick Chord Builder below anytime!',
+        memoryTrick: 'Tap "⌨️ Type / Build" on the Studio Board to build any chord or type any question in VR/AR.',
+        action: { type: 'info' },
+        source: 'offline',
+      };
+    }
+    const data = await res.json();
+    if (!res.ok || !data.text) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    const parsed = extractJsonObject(data.text);
+    if (!parsed || !parsed.headline || !parsed.action) {
+      throw new Error('Could not parse voice response');
+    }
+    return {
+      transcript: parsed.transcript ? String(parsed.transcript) : 'Voice Question',
+      headline: String(parsed.headline),
+      explanation: String(parsed.explanation || ''),
+      memoryTrick: String(parsed.memoryTrick || ''),
+      action: parsed.action,
+      source: 'gemini',
+    };
+  } catch (err) {
+    return {
+      headline: 'Could Not Process Voice Audio',
+      explanation: err?.message || 'Try speaking closer to the mic or use the 3D Keyboard / Quick Chord Builder.',
+      memoryTrick: 'Tap "⌨️ Type / Build" to pick any Root + Chord Quality in 3 pinches!',
+      action: { type: 'info' },
+      source: 'offline',
+    };
+  }
+}
+
+export function createAudioRecorder({ onStart, onStop, onError } = {}) {
+  const supported =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined';
+
+  if (!supported) {
+    return {
+      supported: false,
+      isRecording: () => false,
+      start: () => onError?.('Microphone recording unavailable in this browser — use the 3D Keyboard / Chord Builder!'),
+      stop: () => {},
+    };
+  }
+
+  let recorder = null;
+  let stream = null;
+  let chunks = [];
+  let recording = false;
+
+  const pickMime = () => {
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+    for (const m of candidates) {
+      if (MediaRecorder.isTypeSupported?.(m)) return m;
+    }
+    return '';
+  };
+
+  return {
+    supported: true,
+    isRecording: () => recording,
+    async start() {
+      if (recording) return;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = pickMime();
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        chunks = [];
+        recording = true;
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        recorder.onstop = () => {
+          const finalMime = recorder?.mimeType || mimeType || 'audio/webm';
+          const blob = new Blob(chunks, { type: finalMime });
+          if (stream) {
+            stream.getTracks().forEach((t) => t.stop());
+            stream = null;
+          }
+          recording = false;
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const dataUrl = String(reader.result || '');
+            const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+            onStop?.(base64, finalMime.split(';')[0]);
+          };
+          reader.readAsDataURL(blob);
+        };
+        recorder.start();
+        onStart?.();
+      } catch {
+        recording = false;
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+          stream = null;
+        }
+        onError?.('Mic blocked — allow Mic permission in Quest Browser, or use the 3D Keyboard / Chord Builder!');
+      }
+    },
+    stop() {
+      if (recorder && recording) {
+        try {
+          recorder.stop();
+        } catch {
+          recording = false;
+        }
+      }
+    },
+  };
 }
 
 export function createVoiceRecognizer({ onStart, onInterim, onFinal, onError, onEnd } = {}) {

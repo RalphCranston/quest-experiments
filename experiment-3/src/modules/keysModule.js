@@ -36,7 +36,7 @@ export function createKeysModule({ hud, fretboard, harmonicRig, onSetPosters }) 
     progTimers = [];
   }
 
-  function showChordInsideKey(keyObj, chord) {
+  function showChordInsideKey(keyObj, chord, maskChord = false) {
     const majorScale = getScaleById('major');
     const scaleMap = getScaleNoteMap(majorScale, keyObj.rootPc);
     const highlights = [];
@@ -49,7 +49,7 @@ export function createKeysModule({ hud, fretboard, harmonicRig, onSetPosters }) 
           highlights.push({
             stringIdx: s,
             fret: f,
-            label: noteName(pc, keyObj.preferFlat),
+            label: maskChord ? (role === 'root' ? '?' : '•') : noteName(pc, keyObj.preferFlat),
             role,
             pulse: role === 'root',
           });
@@ -57,7 +57,7 @@ export function createKeysModule({ hud, fretboard, harmonicRig, onSetPosters }) 
           highlights.push({
             stringIdx: s,
             fret: f,
-            label: noteName(pc, keyObj.preferFlat),
+            label: maskChord ? '•' : noteName(pc, keyObj.preferFlat),
             role: 'neutral',
             dim: true,
           });
@@ -70,8 +70,8 @@ export function createKeysModule({ hud, fretboard, harmonicRig, onSetPosters }) 
 
     harmonicRig.setClockHighlights(chord.roleByPc, {
       polygonPcs: chord.pcs,
-      centerTitle: `${chord.roman}: ${chord.symbol}`,
-      centerSub: chord.role,
+      centerTitle: maskChord ? 'Key Quiz' : `${chord.roman}: ${chord.symbol}`,
+      centerSub: maskChord ? keyObj.label : chord.role,
     });
   }
 
@@ -181,7 +181,7 @@ export function createKeysModule({ hud, fretboard, harmonicRig, onSetPosters }) 
     const keyObj = PRACTICE_KEYS.find((k) => k.rootPc === q.keyRoot) || PRACTICE_KEYS[0];
     const chords = getDiatonicChordsForKey(q.keyRoot, true);
     const targetChord = chords[q.degreeIdx];
-    showChordInsideKey(keyObj, targetChord);
+    showChordInsideKey(keyObj, targetChord, true);
     guitarSynth.strumChord(targetChord.voicingMidis);
 
     const choices =

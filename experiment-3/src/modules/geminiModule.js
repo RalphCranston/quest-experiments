@@ -10,7 +10,13 @@ import {
 } from '../theory/musicTheory.js';
 import { buildOctaveBeams } from '../theory/mnemonics.js';
 import { guitarSynth } from '../audio/guitarSynth.js';
-import { askGeminiTutor, createVoiceRecognizer, findCompactVoicing } from '../ai/geminiTutor.js';
+import {
+  askGeminiAudio,
+  askGeminiTutor,
+  createAudioRecorder,
+  createVoiceRecognizer,
+  findCompactVoicing,
+} from '../ai/geminiTutor.js';
 
 const SAMPLE_QUESTIONS = [
   { label: 'Gdim chord', q: 'Can you show me a Gdim guitar chord?' },
@@ -21,7 +27,7 @@ const SAMPLE_QUESTIONS = [
   { label: 'E Blues', q: 'Show me the E Blues scale' },
 ];
 
-export function createGeminiModule({ hud, fretboard, harmonicRig, onSetPosters }) {
+export function createGeminiModule({ hud, fretboard, harmonicRig, vrKeyboard, onSetPosters }) {
   let active = false;
   let lastResult = null;
   let lastQuestion = '';
@@ -31,6 +37,7 @@ export function createGeminiModule({ hud, fretboard, harmonicRig, onSetPosters }
   const voice = createVoiceRecognizer({
     onStart() {
       renderStatus('🎙 Listening… speak your guitar question now!', 'hint');
+      refreshButtons();
     },
     onInterim(text) {
       renderStatus(`🎙 Hearing: "${text}"`, 'hint');
@@ -40,11 +47,51 @@ export function createGeminiModule({ hud, fretboard, harmonicRig, onSetPosters }
     },
     onError(err) {
       renderStatus(`Mic note: ${err}`, 'bad');
+      refreshButtons();
     },
     onEnd() {
       refreshButtons();
     },
   });
+
+  const audioRecorder = createAudioRecorder({
+    onStart() {
+      renderStatus('🎙 Recording voice… speak now, then tap "⏹ Send Voice"!', 'hint');
+      refreshButtons();
+    },
+    async onStop(base64, mimeType) {
+      if (!base64 || isAsking) {
+        refreshButtons();
+        return;
+      }
+      isAsking = true;
+      hud.setBoardContent({
+        kicker: '✨ ASK GEMINI • LISTENING TO AUDIO…',
+        headline: 'Processing Voice Question…',
+        body: 'Transcribing your spoken guitar question and building the fretboard diagram…',
+        statusLine: 'Sending voice clip to Gemini…',
+        statusTone: 'hint',
+      });
+      refreshButtons();
+      const res = await askGeminiAudio(base64, mimeType);
+      isAsking = false;
+      if (!active) return;
+      lastQuestion = res.transcript || 'Voice Question';
+      lastResult = res;
+      applyVisualAction(res);
+      renderResultBoard(res, lastQuestion);
+      refreshButtons();
+      guitarSynth.playUiChime('correct');
+    },
+    onError(msg) {
+      renderStatus(msg, 'bad');
+      refreshButtons();
+    },
+  });
+
+  function isMicActive() {
+    return voice.isListening() || audioRecorder.isRecording();
+  }
 
   function renderStatus(statusLine, statusTone = 'neutral') {
     if (lastResult) {
@@ -202,14 +249,27 @@ export function createGeminiModule({ hud, fretboard, harmonicRig, onSetPosters }
   }
 
   function refreshButtons() {
+    const micBusy = isMicActive();
+    const micLabel = micBusy
+      ? (audioRecorder.isRecording() ? '⏹ Send Voice' : '⏹ Stop Mic')
+      : (voice.supported ? '🎙 Speak' : '🎙 Record Voice');
     const btns = [
       {
-        label: voice.isListening() ? '⏹ Stop Mic' : '🎙 Speak Question',
-        active: voice.isListening(),
+        label: vrKeyboard?.isVisible() ? '⌨️ Hide Keys' : '⌨️ Type / Build',
+        active: Boolean(vrKeyboard?.isVisible()),
+        accent: '#451a03',
+        onClick: () => {
+          vrKeyboard?.setVisible(!vrKeyboard.isVisible());
+          refreshButtons();
+        },
+      },
+      {
+        label: micLabel,
+        active: micBusy,
         accent: '#3b1d5e',
         onClick: () => toggleVoice(),
       },
-      ...SAMPLE_QUESTIONS.map((sq) => ({
+      ...SAMPLE_QUESTIONS.slice(0, 5).map((sq) => ({
         label: sq.label,
         active: lastQuestion === sq.q,
         onClick: () => submitQuestion(sq.q),
@@ -226,6 +286,8 @@ export function createGeminiModule({ hud, fretboard, harmonicRig, onSetPosters }
   async function submitQuestion(text) {
     const q = String(text || '').trim();
     if (!q || isAsking) return;
+    vrKeyboard?.setVisible(false);
+    vrKeyboard?.setText(q);
     isAsking = true;
     lastQuestion = q;
     hud.setBoardContent({
@@ -249,30 +311,38 @@ export function createGeminiModule({ hud, fretboard, harmonicRig, onSetPosters }
   }
 
   function toggleVoice() {
-    if (voice.isListening()) voice.stop();
-    else voice.start();
+    if (voice.supported) {
+      if (voice.isListening()) voice.stop();
+      else voice.start();
+    } else {
+      if (audioRecorder.isRecording()) audioRecorder.stop();
+      else audioRecorder.start();
+    }
     refreshButtons();
   }
 
   return {
     id: 'gemini',
-    start() {
+    start(modeOpt = 'learn') {
       active = true;
       hud.setLearnQuizMode('learn');
       onSetPosters?.(true);
-      if (lastResult) {
+      if (lastResult && modeOpt !== 'keyboard') {
         applyVisualAction(lastResult);
         renderResultBoard(lastResult, lastQuestion);
       } else {
         harmonicRig.setMode('clock');
         fretboard.setHighlights([], { showAllNoteNames: true });
-        renderStatus('Tap 🎙 Speak Question, pick a prompt below, or type in the top-left Ask box.', 'neutral');
+        renderStatus('Use the 3D Quick Chord Builder / Keyboard in front of you, or tap a prompt!', 'neutral');
+        vrKeyboard?.setVisible(true);
       }
       refreshButtons();
     },
     stop() {
       active = false;
       voice.stop();
+      audioRecorder.stop();
+      vrKeyboard?.setVisible(false);
       fretboard.clearOverlays();
       fretboard.setBStringShiftHighlight(false);
       guitarSynth.stopPlayback();

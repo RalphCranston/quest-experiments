@@ -98,53 +98,28 @@ export function createScalesModule({ hud, fretboard, harmonicRig, onSetPosters }
       fretboard.showStepArches(chosenString, stepArches);
       fretboard.setHighlights(highlights, { showUnlit: true });
     } else if (displayMode === 'box') {
+      // Exact 4-5 fret playable box anchored on a true root on Low E or A string inside frets 0..12
       let anchorFret = mod12(rPc - 4); // Low E fret
-      if (anchorFret <= 1 && scale.boxRelative.some((row) => row.some((x) => x < 0))) {
-        anchorFret += 12;
+      if (anchorFret > 9) {
+        anchorFret = mod12(rPc - 9); // A string fret (guaranteed <= 9 when Low E > 9, except Bb=6)
       }
-      if (anchorFret > 9) anchorFret = Math.max(2, anchorFret - 12);
+      const winStart = Math.max(0, Math.min(8, anchorFret - 1));
+      const winEnd = winStart + 4;
 
-      // Compute playable box frets around anchorFret (or fallback to full if out of 0..12)
-      let anyOut = false;
-      const boxHits = [];
       for (let s = 0; s < 6; s++) {
-        for (const rel of scale.boxRelative[s]) {
-          const f = anchorFret + rel;
-          if (f < 0 || f > 12) {
-            anyOut = true;
-          } else {
-            const pc = getFretPc(s, f);
-            const info = noteMap.get(pc) || { deg: '•', semitone: mod12(pc - rPc), role: 'neutral' };
-            const isChar = highlightChar && info.semitone === scale.characterSemitone;
-            boxHits.push({
-              stringIdx: s,
-              fret: f,
-              label: showLabels ? info.deg : (info.semitone === 0 ? 'R' : '•'),
-              role: isChar ? 'character' : info.role,
-              pulse: isChar,
-            });
-          }
+        for (let f = winStart; f <= winEnd; f++) {
+          const pc = getFretPc(s, f);
+          const info = noteMap.get(pc);
+          if (!info) continue;
+          const isChar = highlightChar && info.semitone === scale.characterSemitone;
+          highlights.push({
+            stringIdx: s,
+            fret: f,
+            label: showLabels ? info.deg : (info.semitone === 0 ? 'R' : '•'),
+            role: isChar ? 'character' : info.role,
+            pulse: isChar,
+          });
         }
-      }
-      if (anyOut && boxHits.length < 8) {
-        // Fallback to full neck if box clipped
-        for (let s = 0; s < 6; s++) {
-          for (let f = 0; f <= 12; f++) {
-            const pc = getFretPc(s, f);
-            const info = noteMap.get(pc);
-            if (!info) continue;
-            const isChar = highlightChar && info.semitone === scale.characterSemitone;
-            highlights.push({
-              stringIdx: s,
-              fret: f,
-              label: showLabels ? info.deg : (info.semitone === 0 ? 'R' : '•'),
-              role: isChar ? 'character' : info.role,
-              pulse: isChar,
-            });
-          }
-        }
-      } else {
-        highlights.push(...boxHits);
       }
       fretboard.setHighlights(highlights, { showUnlit: true });
     } else {
