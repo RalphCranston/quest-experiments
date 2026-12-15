@@ -243,7 +243,7 @@ export class VintagePistol {
       let chosenHit = intersects[0];
       let chosenData = meshToData.get(chosenHit.object);
 
-      if (chosenData && chosenData.animal && chosenData.part === 'body') {
+      if (chosenData && chosenData.animal && chosenData.part === 'body' && !chosenData.animal.isBoss) {
         for (let i = 1; i < intersects.length; i++) {
           const nextHit = intersects[i];
           if (nextHit.distance - chosenHit.distance > 0.35) break;

@@ -10,10 +10,15 @@ const AUDIO_FILES = [
   'bonus_ding',
   'ambience_temperate',
   'ambience_mountain',
+  'ambience_tropical',
   'bear_roar',
   'bear_attack',
   'yeti_roar',
   'yeti_attack',
+  'gorilla_roar',
+  'gorilla_attack',
+  'gold_animal',
+  'gold_win',
   'wood_crack',
   'wood_shatter',
   'wood_clatter',
@@ -91,11 +96,9 @@ class SoundEngine {
         .then((buf) => this.ctx.decodeAudioData(buf))
         .then((decoded) => {
           this.audioBuffers.set(name, decoded);
-          if (
-            name === `ambience_${this.activeBiome}` &&
-            this.isAmbienceRunning &&
-            !this.currentAmbienceSource
-          ) {
+          const expectedKey =
+            this.activeBiome === 'jungle' ? 'ambience_tropical' : `ambience_${this.activeBiome}`;
+          if (name === expectedKey && this.isAmbienceRunning && !this.currentAmbienceSource) {
             this._startAmbienceTrack(this.activeBiome, 0.24, 1.0);
           }
         })
@@ -144,7 +147,7 @@ class SoundEngine {
   }
 
   setBiomeAmbience(biome = 'temperate') {
-    if (biome !== 'mountain') biome = 'temperate';
+    if (biome !== 'mountain' && biome !== 'jungle') biome = 'temperate';
     const prev = this.activeBiome;
     this.activeBiome = biome;
     this.ensureContext();
@@ -180,7 +183,8 @@ class SoundEngine {
     if (!this.ctx) return;
     this.isAmbienceRunning = true;
 
-    const buffer = this.audioBuffers.get(`ambience_${biome}`);
+    const sampleKey = biome === 'jungle' ? 'ambience_tropical' : `ambience_${biome}`;
+    const buffer = this.audioBuffers.get(sampleKey);
     if (buffer) {
       if (this.proceduralAmbienceActive) {
         try {
@@ -315,13 +319,35 @@ class SoundEngine {
     this._synthBearRoar();
   }
 
+  playGorillaRoar() {
+    if (this.playSample('gorilla_roar', { volume: 1.0 })) return;
+    this._synthBearRoar();
+  }
+
+  playGorillaAttack() {
+    if (this.playSample('gorilla_attack', { volume: 1.1 })) return;
+    this._synthBearRoar();
+  }
+
+  playGoldAnimal() {
+    if (this.playSample('gold_animal', { volume: 1.0 })) return;
+    this._synthTone(1046.5, 0.45, 0.3);
+  }
+
+  playGoldWin() {
+    if (this.playSample('gold_win', { volume: 1.0 })) return;
+    this._synthTone(1318.5, 0.65, 0.35);
+  }
+
   playBossRoar(kind = 'bear') {
     if (kind === 'yeti') this.playYetiRoar();
+    else if (kind === 'gorilla') this.playGorillaRoar();
     else this.playBearRoar();
   }
 
   playBossAttack(kind = 'bear') {
     if (kind === 'yeti') this.playYetiAttack();
+    else if (kind === 'gorilla') this.playGorillaAttack();
     else this.playBearAttack();
   }
 

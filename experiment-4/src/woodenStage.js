@@ -23,7 +23,7 @@ export const STAGE_BOUNDS = {
 export const TRACK_LANES = [-4.8, -8.2, -12.0, -16.0];
 export const HAWK_WIRE_LANES = [-8.5, -12.5];
 export const HAWK_WIRE_Y = 3.35;
-export const BEAR_LANES_X = [-3.8, 0.0, 3.8];
+export const BEAR_LANES_X = [-2.7, 0.0, 2.7];
 
 export function getStageFloorY(z) {
   if (z >= STAGE_BOUNDS.frontZ) return 0.05;
@@ -99,16 +99,25 @@ export class WoodenStage {
     this.currentBiome = 'temperate';
     this.temperatePropsGroup = new THREE.Group();
     this.mountainPropsGroup = new THREE.Group();
+    this.junglePropsGroup = new THREE.Group();
     this.hawkWireGroup = new THREE.Group();
     this.mountainPropsGroup.visible = false;
+    this.junglePropsGroup.visible = false;
     this.hawkWireGroup.visible = false;
-    this.group.add(this.temperatePropsGroup, this.mountainPropsGroup, this.hawkWireGroup);
+    this.group.add(
+      this.temperatePropsGroup,
+      this.mountainPropsGroup,
+      this.junglePropsGroup,
+      this.hawkWireGroup
+    );
 
     this.shellMeshes = [];
     this.temperateScenery = [];
     this.mountainScenery = [];
+    this.jungleScenery = [];
     this.temperatePopupSpots = [];
     this.mountainPopupSpots = [];
+    this.junglePopupSpots = [];
 
     this._buildHallShell();
     this._buildTrussesAndLanterns();
@@ -387,38 +396,100 @@ export class WoodenStage {
       this.mountainPropsGroup.add(inst);
       this.mountainScenery.push(inst);
     });
+
+    // --- TROPICAL JUNGLE SCENERY (Vine-draped Jungle Trees + Monstera Bush Clusters) ---
+    const jungleTreeParts = extractParts(getModel('scenery_jungle_tree'), [2.6, 4.3, 0.04], 0x1b4332);
+    const jungleTreePlacements = [
+      { x: -6.4, z: -3.9, s: 0.96, ry: 0.18 },
+      { x: 6.4, z: -3.9, s: 0.96, ry: -0.18 },
+      { x: -6.2, z: -7.4, s: 1.04, ry: 0.14 },
+      { x: 6.2, z: -7.4, s: 1.04, ry: -0.14 },
+      { x: -6.1, z: -11.2, s: 1.08, ry: 0.12 },
+      { x: 6.1, z: -11.2, s: 1.08, ry: -0.12 },
+      { x: -6.0, z: -15.2, s: 1.12, ry: 0.10 },
+      { x: 6.0, z: -15.2, s: 1.12, ry: -0.10 },
+      { x: -4.2, z: -18.5, s: 1.15, ry: 0.05 },
+      { x: 4.2, z: -18.5, s: 1.15, ry: -0.05 },
+    ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
+
+    buildInstancedProp(jungleTreeParts, jungleTreePlacements).forEach((inst) => {
+      this.junglePropsGroup.add(inst);
+      this.jungleScenery.push(inst);
+    });
+
+    const jungleBushParts = extractParts(getModel('scenery_jungle_bush'), [1.9, 1.0, 0.032], 0x2d6a4f);
+    const jungleBushConfigs = [
+      { x: -2.9, z: -4.4, s: 0.95 },
+      { x: 0.1, z: -4.4, s: 0.90 },
+      { x: 2.9, z: -4.4, s: 0.95 },
+      { x: -3.2, z: -7.8, s: 1.02 },
+      { x: 3.1, z: -7.8, s: 1.00 },
+      { x: -0.1, z: -11.5, s: 1.08 },
+      { x: -3.6, z: -15.4, s: 1.06 },
+      { x: 3.6, z: -15.4, s: 1.06 },
+    ];
+    const jungleBushPlacements = jungleBushConfigs.map((c) => {
+      this.junglePopupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.92 * c.s });
+      return { x: c.x, y: getStageFloorY(c.z), z: c.z, ry: 0, sx: c.s, sy: c.s, sz: 1 };
+    });
+    buildInstancedProp(jungleBushParts, jungleBushPlacements).forEach((inst) => {
+      this.junglePropsGroup.add(inst);
+      this.jungleScenery.push(inst);
+    });
   }
 
   setBiome(biome = 'temperate') {
-    this.currentBiome = biome === 'mountain' ? 'mountain' : 'temperate';
+    this.currentBiome = biome === 'mountain' || biome === 'jungle' ? biome : 'temperate';
     const isMtn = this.currentBiome === 'mountain';
+    const isJungle = this.currentBiome === 'jungle';
 
-    this.backMat.map = getTexture(isMtn ? 'wood_backdrop_mountain' : 'wood_backdrop_forest') || null;
-    this.backMat.color.setHex(isMtn ? 0xedf2f7 : 0xe6ddd0);
+    const backKey = isJungle
+      ? 'wood_backdrop_jungle'
+      : isMtn
+        ? 'wood_backdrop_mountain'
+        : 'wood_backdrop_forest';
+    const sideKey = isJungle
+      ? 'wood_side_wall_jungle'
+      : isMtn
+        ? 'wood_side_wall_mountain'
+        : 'wood_side_wall';
+    const floorKey = isJungle
+      ? 'wood_stage_floor_jungle'
+      : isMtn
+        ? 'wood_stage_floor_mountain'
+        : 'wood_stage_floor';
+
+    this.backMat.map = getTexture(backKey) || null;
+    this.backMat.color.setHex(isJungle ? 0xdbe7d8 : isMtn ? 0xedf2f7 : 0xe6ddd0);
     this.backMat.needsUpdate = true;
 
-    this.sideMat.map = getTexture(isMtn ? 'wood_side_wall_mountain' : 'wood_side_wall') || null;
-    this.sideMat.color.setHex(isMtn ? 0xe2e8f0 : 0xd9cfc1);
+    this.sideMat.map = getTexture(sideKey) || null;
+    this.sideMat.color.setHex(isJungle ? 0xd2dfd0 : isMtn ? 0xe2e8f0 : 0xd9cfc1);
     this.sideMat.needsUpdate = true;
 
-    this.floorMat.map = getTexture(isMtn ? 'wood_stage_floor_mountain' : 'wood_stage_floor') || null;
-    this.floorMat.color.setHex(isMtn ? 0xe5ecf2 : 0xdfcfb9);
+    this.floorMat.map = getTexture(floorKey) || null;
+    this.floorMat.color.setHex(isJungle ? 0xd0d8c8 : isMtn ? 0xe5ecf2 : 0xdfcfb9);
     this.floorMat.needsUpdate = true;
 
-    this.temperatePropsGroup.visible = !isMtn;
+    this.temperatePropsGroup.visible = !isMtn && !isJungle;
     this.mountainPropsGroup.visible = isMtn;
-    this.hawkWireGroup.visible = isMtn;
+    this.junglePropsGroup.visible = isJungle;
+    this.hawkWireGroup.visible = isMtn || isJungle;
 
-    this.scene.fog = isMtn
-      ? new THREE.FogExp2(0x1b242f, 0.014)
-      : new THREE.FogExp2(0x1a130d, 0.015);
+    this.scene.fog = isJungle
+      ? new THREE.FogExp2(0x111d15, 0.015)
+      : isMtn
+        ? new THREE.FogExp2(0x1b242f, 0.014)
+        : new THREE.FogExp2(0x1a130d, 0.015);
   }
 
   getSceneryMeshes() {
     if (!this._cachedTemperateScenery) {
       this._cachedTemperateScenery = [...this.shellMeshes, ...this.temperateScenery];
       this._cachedMountainScenery = [...this.shellMeshes, ...this.mountainScenery];
+      this._cachedJungleScenery = [...this.shellMeshes, ...this.jungleScenery];
     }
+    if (this.currentBiome === 'jungle') return this._cachedJungleScenery;
     return this.currentBiome === 'mountain'
       ? this._cachedMountainScenery
       : this._cachedTemperateScenery;
@@ -429,6 +500,7 @@ export class WoodenStage {
   }
 
   getPopupSpots() {
+    if (this.currentBiome === 'jungle') return this.junglePopupSpots;
     return this.currentBiome === 'mountain' ? this.mountainPopupSpots : this.temperatePopupSpots;
   }
 

@@ -26,6 +26,14 @@ const GLB_NAMES = [
   'cutout_yeti_maul',
   'scenery_snow_pine',
   'scenery_snow_boulder',
+  'cutout_boar_male',
+  'cutout_boar_female',
+  'cutout_monkey',
+  'cutout_snake',
+  'cutout_gorilla_charge',
+  'cutout_gorilla_maul',
+  'scenery_jungle_tree',
+  'scenery_jungle_bush',
 ];
 
 const TEXTURE_DEFS = [
@@ -35,6 +43,9 @@ const TEXTURE_DEFS = [
   { name: 'wood_backdrop_mountain', url: './textures/wood_backdrop_mountain.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
   { name: 'wood_side_wall_mountain', url: './textures/wood_side_wall_mountain.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
   { name: 'wood_stage_floor_mountain', url: './textures/wood_stage_floor_mountain.jpg', repeatU: 5, repeatV: 6, srgb: true, flipY: true },
+  { name: 'wood_backdrop_jungle', url: './textures/wood_backdrop_jungle.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_side_wall_jungle', url: './textures/wood_side_wall_jungle.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_stage_floor_jungle', url: './textures/wood_stage_floor_jungle.jpg', repeatU: 5, repeatV: 6, srgb: true, flipY: true },
   { name: 'wood_plywood_raw', url: './textures/wood_plywood_raw.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_buck', url: './textures/cutout_buck.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_doe', url: './textures/cutout_doe.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
@@ -53,6 +64,14 @@ const TEXTURE_DEFS = [
   { name: 'cutout_yeti_maul', url: './textures/cutout_yeti_maul.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'scenery_snow_pine', url: './textures/scenery_snow_pine.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'scenery_snow_boulder', url: './textures/scenery_snow_boulder.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_boar_male', url: './textures/cutout_boar_male.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_boar_female', url: './textures/cutout_boar_female.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_monkey', url: './textures/cutout_monkey.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_snake', url: './textures/cutout_snake.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_gorilla_charge', url: './textures/cutout_gorilla_charge.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_gorilla_maul', url: './textures/cutout_gorilla_maul.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_jungle_tree', url: './textures/scenery_jungle_tree.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_jungle_bush', url: './textures/scenery_jungle_bush.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
 ];
 
 function convertMaterials(name, root, loadedTextures) {

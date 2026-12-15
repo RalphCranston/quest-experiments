@@ -4,33 +4,52 @@ import { BEAR_LANES_X, getStageFloorY } from './woodenStage.js';
 import { sound } from './audio.js';
 
 /**
- * WoodenBear: Fast, Unpredictable 8-Piece Heavy Timber Grizzly Cutout Boss
- * - Charges rapidly forward down the hall (3.1 -> 4.2 m/s), shifting lanes unpredictably
- * - Only vital Head/Heart shots deal full damage (3 / 5 / 7 HP); body planks absorb glancing hits (0.2 dmg)
- * - Blasts off exact struck planks anywhere hit
+ * WoodenBear: Fast, Unpredictable Heavy Timber Boss (Grizzly / Yeti / Silverback Gorilla)
+ * - 1 boss per active player, weaving tightly inside that player's assigned lane (+-0.85m)
+ * - Hard precision boss: 6 vital Head/Heart shots shatter; outer armor planks take 0 HP damage
+ * - Reaching counter triggers dramatic maul scare & -400 penalty (not Game Over)
  */
 export class WoodenBear {
-  constructor({ kind = 'bear', position = null, playerCount = 1 } = {}) {
-    this.kind = kind === 'yeti' ? 'yeti' : 'bear';
-    this.modelName = this.kind === 'yeti' ? 'cutout_yeti_charge' : 'cutout_bear_charge';
+  constructor({
+    kind = 'bear',
+    position = null,
+    playerCount = 1,
+    assignedPlayerId = 1,
+    laneCenterX = null,
+  } = {}) {
+    this.kind = kind === 'yeti' || kind === 'gorilla' ? kind : 'bear';
+    this.modelName =
+      this.kind === 'yeti'
+        ? 'cutout_yeti_charge'
+        : this.kind === 'gorilla'
+          ? 'cutout_gorilla_charge'
+          : 'cutout_bear_charge';
     this.isBuck = false;
+    this.isBoss = true;
     this.isAlive = true;
     this.hasReachedCounter = false;
 
     this.playerCount = Math.max(1, Math.min(3, playerCount));
-    this.maxHp = this.playerCount === 1 ? 3.0 : this.playerCount === 2 ? 5.0 : 7.0;
+    this.assignedPlayerId = assignedPlayerId || 1;
+    this.laneCenterX =
+      typeof laneCenterX === 'number'
+        ? laneCenterX
+        : this.assignedPlayerId === 2
+          ? -2.7
+          : this.assignedPlayerId === 3
+            ? 2.7
+            : 0.0;
+
+    this.maxHp = 6.0;
     this.hp = this.maxHp;
 
-    this.baseSpeed = this.kind === 'yeti' ? 3.35 : 3.1;
+    this.baseSpeed = this.kind === 'gorilla' ? 2.85 : this.kind === 'yeti' ? 2.70 : 2.55;
     this.speed = this.baseSpeed;
     this.rockPhase = 0;
-    this.laneSwitchTimer = 0.8 + Math.random() * 0.6;
+    this.laneSwitchTimer = 0.75 + Math.random() * 0.55;
     this.lastRumbleTime = 0;
 
-    const startX =
-      position !== null
-        ? position.x
-        : [-4.8, 0.0, 4.8][Math.floor(Math.random() * 3)];
+    const startX = position !== null ? position.x : this.laneCenterX;
     const startZ = position !== null ? position.z : -18.2;
 
     this.targetX = startX;
@@ -64,13 +83,16 @@ export class WoodenBear {
     let model = cloneModel(this.modelName);
     if (!model) {
       model = new THREE.Group();
-      const mat = new THREE.MeshLambertMaterial({ color: this.kind === 'yeti' ? 0xdbeafe : 0x3b2314 });
+      const color =
+        this.kind === 'yeti' ? 0xdbeafe : this.kind === 'gorilla' ? 0x26262a : 0x3b2314;
+      const mat = new THREE.MeshLambertMaterial({ color });
       [
-        ['Piece_Head', 0, 1.15, 0.45, 0.45],
-        ['Piece_Heart', 0, 0.72, 0.34, 0.34],
+        ['Piece_Head', 0, 1.15, 0.34, 0.28],
+        ['Piece_Heart', 0, 0.72, 0.28, 0.24],
         ['Piece_ShoulderL', -0.45, 0.92, 0.36, 0.42],
         ['Piece_ShoulderR', 0.45, 0.92, 0.36, 0.42],
         ['Piece_UpperBack', 0, 1.38, 0.50, 0.28],
+        ['Piece_ChestGuard', 0, 0.94, 0.32, 0.16],
         ['Piece_Belly', 0, 0.42, 0.48, 0.36],
         ['Piece_PawL', -0.40, 0.24, 0.30, 0.38],
         ['Piece_PawR', 0.40, 0.24, 0.30, 0.38],
@@ -195,16 +217,19 @@ export class WoodenBear {
     const dir = bulletDir ? bulletDir.clone().normalize() : new THREE.Vector3(0, 0, -1);
     const isVital = hitPart === 'head' || hitPart === 'heart';
 
-    const damage = isVital ? 1.0 : 0.2;
-    this.setHp(this.hp - damage, this.maxHp);
+    // Only tight Head or Heart shots damage boss HP (6 vital shots required); armor planks absorb 0 dmg!
+    const damage = isVital ? 1.0 : 0.0;
+    if (damage > 0) {
+      this.setHp(this.hp - damage, this.maxHp);
+    }
 
-    // Unpredictable sudden lateral juke when struck!
-    this.dodgeOffsetX = (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 1.4);
+    // Tighter unpredictable juke inside assigned lane
+    this.dodgeOffsetX = (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.30);
     this.hingeVel = isVital ? -7.5 : -3.5;
 
     if (this.hp / this.maxHp <= 0.5 && !this.isEnraged) {
       this.isEnraged = true;
-      this.speed = this.kind === 'yeti' ? 4.45 : 4.2;
+      this.speed = this.kind === 'gorilla' ? 3.60 : this.kind === 'yeti' ? 3.45 : 3.25;
       sound.playBossRoar(this.kind);
     }
 
@@ -215,7 +240,12 @@ export class WoodenBear {
       });
       this._rebuildActiveHitboxes();
 
-      const killLabel = this.kind === 'yeti' ? 'YETI SHATTERED! +500' : 'GRIZZLY SHATTERED! +500';
+      const killLabel =
+        this.kind === 'yeti'
+          ? 'YETI SHATTERED! +500'
+          : this.kind === 'gorilla'
+            ? 'GORILLA SHATTERED! +500'
+            : 'GRIZZLY SHATTERED! +500';
       return {
         points: 500,
         bonusText: killLabel,
@@ -229,8 +259,8 @@ export class WoodenBear {
     }
 
     if (isVital) {
-      // Stagger backward on vital shot! Keep Head & Heart attached until final fatal shatter
-      this.group.position.z = Math.max(-18.5, this.group.position.z - 0.65);
+      // Smaller vital stagger (-0.30m) keeps pressure high
+      this.group.position.z = Math.max(-18.5, this.group.position.z - 0.30);
       sound.playBossRoar(this.kind);
       return {
         points: 0,
@@ -244,7 +274,7 @@ export class WoodenBear {
       };
     }
 
-    // Glancing body/shoulder/paw hit blasts off that outer plank!
+    // Glancing body/shoulder/paw hit blasts off that outer armor plank for 0 damage!
     const struck =
       (pieceName && this.pieces.find((p) => p.intact && p.name === pieceName)) ||
       this.pieces.find((p) => p.intact && p.part === 'body');
@@ -255,7 +285,7 @@ export class WoodenBear {
 
     return {
       points: 0,
-      bonusText: 'THICK TIMBER! AIM HEAD OR HEART!',
+      bonusText: 'ARMOR PLANK! AIM HEAD OR HEART!',
       position: worldHit,
       textColor: '#fcd34d',
       isKilled: false,
@@ -277,10 +307,10 @@ export class WoodenBear {
     this.rockPhase += dt * (this.speed * 3.2);
     this.laneSwitchTimer -= dt;
     if (this.laneSwitchTimer <= 0) {
-      this.laneSwitchTimer = 0.85 + Math.random() * 0.65;
-      // Pick unpredictable new lateral lane/offset across gallery width
-      const lanes = [-4.6, -2.4, 0.0, 2.4, 4.6];
-      this.targetX = lanes[Math.floor(Math.random() * lanes.length)];
+      this.laneSwitchTimer = 0.75 + Math.random() * 0.55;
+      // Weave tightly inside player's assigned lane (+-0.68m target, +-0.85m max)
+      const offsets = [-0.68, -0.32, 0.0, 0.32, 0.68];
+      this.targetX = this.laneCenterX + offsets[Math.floor(Math.random() * offsets.length)];
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (now - this.lastRumbleTime > 1600) {
         this.lastRumbleTime = now;
@@ -289,8 +319,10 @@ export class WoodenBear {
     }
 
     this.dodgeOffsetX = THREE.MathUtils.lerp(this.dodgeOffsetX, 0, Math.min(1, dt * 4.5));
-    const desiredX = Math.max(-4.8, Math.min(4.8, this.targetX + this.dodgeOffsetX));
-    this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, desiredX, Math.min(1, dt * 4.2));
+    const minLaneX = this.laneCenterX - 0.85;
+    const maxLaneX = this.laneCenterX + 0.85;
+    const desiredX = Math.max(minLaneX, Math.min(maxLaneX, this.targetX + this.dodgeOffsetX));
+    this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, desiredX, Math.min(1, dt * 4.5));
     this.group.position.z += this.speed * dt;
     this.group.position.y = getStageFloorY(this.group.position.z);
 
@@ -347,6 +379,16 @@ export class BearMaulScare {
     this.yetiModel.visible = false;
     this.group.add(this.yetiModel);
 
+    this.gorillaModel =
+      cloneModel('cutout_gorilla_maul') ||
+      new THREE.Mesh(
+        new THREE.BoxGeometry(1.55, 1.65, 0.04),
+        new THREE.MeshLambertMaterial({ color: 0x26262a })
+      );
+    this.gorillaModel.position.set(0, -0.92, 0);
+    this.gorillaModel.visible = false;
+    this.group.add(this.gorillaModel);
+
     this.scareLight = new THREE.PointLight(0xff3b1f, 0.0, 4.5);
     this.scareLight.position.set(0, 0.2, 0.55);
     this.group.add(this.scareLight);
@@ -362,12 +404,15 @@ export class BearMaulScare {
     this.active = true;
     this.isDone = false;
     this.timer = 0;
-    this.bossKind = bossKind === 'yeti' ? 'yeti' : 'bear';
+    this.bossKind = bossKind === 'yeti' || bossKind === 'gorilla' ? bossKind : 'bear';
     this.group.visible = true;
 
     this.bearModel.visible = this.bossKind === 'bear';
     this.yetiModel.visible = this.bossKind === 'yeti';
-    this.scareLight.color.setHex(this.bossKind === 'yeti' ? 0xff4d6d : 0xff3b1f);
+    this.gorillaModel.visible = this.bossKind === 'gorilla';
+    this.scareLight.color.setHex(
+      this.bossKind === 'yeti' ? 0xff4d6d : this.bossKind === 'gorilla' ? 0xef4444 : 0xff3b1f
+    );
 
     camera.getWorldPosition(this._camPos);
     camera.getWorldQuaternion(this._camQuat);
@@ -424,5 +469,11 @@ export class BearMaulScare {
 export class WoodenYeti extends WoodenBear {
   constructor(opts = {}) {
     super({ ...opts, kind: 'yeti' });
+  }
+}
+
+export class WoodenGorilla extends WoodenBear {
+  constructor(opts = {}) {
+    super({ ...opts, kind: 'gorilla' });
   }
 }
