@@ -36,9 +36,14 @@ export class VintagePistol {
     this._tmpHitFallback = new THREE.Vector3();
     this._tmpRayOut = { origin: this._tmpMuzzle, direction: this._tmpForward };
 
-    this.muzzleOffset = new THREE.Vector3(0, 0.024, -0.175);
+    this.weaponMode = 'pistol';
+    this.pistolMuzzleOffset = new THREE.Vector3(0, 0.024, -0.175);
+    this.uziMuzzleOffset = new THREE.Vector3(0, 0.028, -0.22);
+    this.muzzleOffset = this.pistolMuzzleOffset.clone();
     this.slideMesh = null;
     this.slideInitialZ = -0.018;
+    this.pistolModel = null;
+    this.uziModel = null;
 
     this._buildPistolModel();
     this._buildLaserSight();
@@ -52,6 +57,7 @@ export class VintagePistol {
   _buildPistolModel() {
     const model = cloneModel('vintage_pistol');
     if (model) {
+      this.pistolModel = model;
       this.modelMesh = model;
       this.modelGroup.add(model);
       this.slideMesh = model.getObjectByName('Slide');
@@ -59,18 +65,37 @@ export class VintagePistol {
         this.slideInitialZ = this.slideMesh.position.z;
       }
     } else {
+      const fallbackGroup = new THREE.Group();
       const walnutMat = new THREE.MeshPhongMaterial({ color: 0x5c341d, shininess: 28 });
       const steelMat = new THREE.MeshPhongMaterial({ color: 0x1e2530, shininess: 95 });
       const grip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.112, 0.044), walnutMat);
       grip.position.set(0, -0.06, -0.046);
       grip.rotation.x = -0.3;
-      this.modelGroup.add(grip);
+      fallbackGroup.add(grip);
 
       this.slideMesh = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.027, 0.165), steelMat);
       this.slideMesh.position.set(0, 0.024, -0.018);
       this.slideInitialZ = -0.018;
-      this.modelGroup.add(this.slideMesh);
+      fallbackGroup.add(this.slideMesh);
+      this.pistolModel = fallbackGroup;
+      this.modelGroup.add(fallbackGroup);
     }
+
+    const uziClone = cloneModel('vintage_uzi');
+    if (uziClone) {
+      this.uziModel = uziClone;
+    } else {
+      const uziFallback = new THREE.Group();
+      const steelMat = new THREE.MeshPhongMaterial({ color: 0x1e2530, shininess: 90 });
+      const recv = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.044, 0.20), steelMat);
+      recv.position.set(0, 0.028, -0.005);
+      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.021, 0.14, 0.032), steelMat);
+      mag.position.set(0, -0.10, 0.02);
+      uziFallback.add(recv, mag);
+      this.uziModel = uziFallback;
+    }
+    this.uziModel.visible = false;
+    this.modelGroup.add(this.uziModel);
 
     if (typeof document !== 'undefined') {
       const flashCanvas = document.createElement('canvas');
@@ -131,6 +156,17 @@ export class VintagePistol {
     if (this.laserDot?.material) this.laserDot.material.color.setHex(colorHex);
   }
 
+  setWeaponMode(mode = 'pistol') {
+    const isUzi = mode === 'uzi';
+    this.weaponMode = isUzi ? 'uzi' : 'pistol';
+    if (this.pistolModel) this.pistolModel.visible = !isUzi;
+    if (this.uziModel) this.uziModel.visible = isUzi;
+    this.muzzleOffset.copy(isUzi ? this.uziMuzzleOffset : this.pistolMuzzleOffset);
+    this.recoilDuration = isUzi ? 0.055 : 0.11;
+    if (this.laserBeam) this.laserBeam.position.copy(this.muzzleOffset);
+    if (this.muzzleFlash?.position) this.muzzleFlash.position.copy(this.muzzleOffset);
+  }
+
   attachToController(controller, handedness = 'right') {
     this.mode = 'xr';
     this.controller = controller;
@@ -189,7 +225,9 @@ export class VintagePistol {
   }
 
   fire(targets = [], startTargetHitbox = null, sceneryMeshes = []) {
-    sound.playPistolShot();
+    const isUzi = this.weaponMode === 'uzi';
+    if (isUzi) sound.playUziShot();
+    else sound.playPistolShot();
 
     this.isRecoiling = true;
     this.recoilTime = 0;
@@ -200,6 +238,11 @@ export class VintagePistol {
     const { origin, direction } = this.getMuzzleRay();
     const rayOrigin = origin.clone();
     const rayDir = direction.clone();
+    if (isUzi) {
+      rayDir.x += (Math.random() - 0.5) * 0.044;
+      rayDir.y += (Math.random() - 0.5) * 0.044;
+      rayDir.normalize();
+    }
 
     this.raycaster.set(rayOrigin, rayDir);
     this.raycaster.near = 0.1;
@@ -289,7 +332,7 @@ export class VintagePistol {
       }
     }
 
-    this._spawnTracer(rayOrigin, hitPoint);
+    this._spawnTracer(rayOrigin, hitPoint, isUzi ? 0xfde047 : 0xfef08a);
     return hitResult;
   }
 

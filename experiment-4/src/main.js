@@ -16,7 +16,11 @@ import {
   WoodenBoar,
   WoodenMonkey,
   WoodenSnake,
+  WoodenFrog,
+  WoodenSnowHare,
+  WoodenButterfly,
 } from './woodenTargets.js';
+import { BonusWeatherSystem } from './bonusWeather.js';
 import { WoodenBear, WoodenYeti, WoodenGorilla, BearMaulScare } from './woodenBear.js';
 import { NetworkManager, PLAYER_CONFIGS } from './network.js';
 
@@ -190,6 +194,28 @@ let scoreboard = null;
 let pistol = null;
 let particles = null;
 let bearMaulScare = null;
+let bonusWeather = null;
+
+let isTriggerHeld = false;
+let autoFireTimer = 0;
+const UZI_FIRE_INTERVAL = 0.085;
+
+function syncBonusModePresentation(state) {
+  const isBonus = state === 'BONUS_1' || state === 'BONUS_2' || state === 'BONUS_3';
+  if (!isBonus) {
+    isTriggerHeld = false;
+    if (pistol) pistol.setWeaponMode('pistol');
+    if (bonusWeather) bonusWeather.setMode('none');
+    sound.stopWeatherAudio();
+    applyBiomePresentation(currentBiome);
+    return;
+  }
+
+  const weatherMode = state === 'BONUS_1' ? 'storm' : state === 'BONUS_2' ? 'blizzard' : 'sunsteam';
+  if (bonusWeather) bonusWeather.setMode(weatherMode);
+  sound.startWeatherAudio(weatherMode);
+  if (pistol) pistol.setWeaponMode('uzi');
+}
 
 function getBossLaneX(playerId) {
   if (playerId === 2) return -2.7;
@@ -350,6 +376,18 @@ function spawnCritter(forceKind = null, preferPopup = false) {
   return critter;
 }
 
+function spawnBonusSwarmTarget(bonusNumber = 1) {
+  let target;
+  if (bonusNumber === 1) target = new WoodenFrog();
+  else if (bonusNumber === 2) target = new WoodenSnowHare();
+  else target = new WoodenButterfly();
+
+  target.networkId = nextEntityId++;
+  scene.add(target.group);
+  targets.push(target);
+  return target;
+}
+
 function clearAllTargets() {
   if (pendingTransitionTimeout !== null) {
     clearTimeout(pendingTransitionTimeout);
@@ -426,6 +464,7 @@ function startForestRound() {
   if (!network.isHost) return;
   applyBiomePresentation('temperate');
   gameState = 'ROUND_1';
+  syncBonusModePresentation(gameState);
   roundTimer = 60.0;
   lastTickSecond = -1;
   goldenSpawnedThisRound = false;
@@ -469,6 +508,7 @@ function startMountainRound() {
   if (!network.isHost) return;
   applyBiomePresentation('mountain');
   gameState = 'ROUND_2';
+  syncBonusModePresentation(gameState);
   roundTimer = 60.0;
   lastTickSecond = -1;
   goldenSpawnedThisRound = false;
@@ -512,6 +552,7 @@ function startJungleRound() {
   if (!network.isHost) return;
   applyBiomePresentation('jungle');
   gameState = 'ROUND_3';
+  syncBonusModePresentation(gameState);
   roundTimer = 60.0;
   lastTickSecond = -1;
   goldenSpawnedThisRound = false;
@@ -562,6 +603,7 @@ function startBossAttack(bossKind = 'bear') {
         : 'BOSS_1';
   roundTimer = 0;
   clearAllTargets();
+  syncBonusModePresentation(gameState);
 
   sound.playBossRoar(activeBossKind);
   sound.playTrackRumble();
@@ -623,18 +665,24 @@ function startBonusRound(bonusNumber = 1) {
   roundTimer = 20.0;
   lastTickSecond = -1;
   clearAllTargets();
+  syncBonusModePresentation(gameState);
 
   sound.playRoundStart();
   scoreboard.setTargetVisible(false);
   const isMtn = bonusNumber === 2;
   const isJungle = bonusNumber === 3;
   const statusText = isJungle
-    ? 'JUNGLE BONUS: SWINGING MONKEYS & POP-UP SNAKES (+50)!'
+    ? 'SUNNY STEAM UZI BONUS: SPRAY BLUE MORPHO BUTTERFLIES (+50)!'
     : isMtn
-      ? 'ALPINE BONUS: SOARING HAWKS & POP-UP MARMOTS (+50)!'
-      : 'BONUS FRENZY: POP-UP RABBITS & SQUIRRELS (+50)!';
+      ? 'SNOWSTORM UZI BONUS: SPRAY PEEKING WHITE HARES (+50)!'
+      : 'THUNDERSTORM UZI BONUS: SPRAY HOPPING FROGS (+50)!';
+  const hdr = isJungle
+    ? 'SUNNY UZI SWARM!'
+    : isMtn
+      ? 'BLIZZARD UZI SWARM!'
+      : 'STORMY UZI SWARM!';
   scoreboard.setData({
-    round: 'BONUS FRENZY',
+    round: hdr,
     scores: playerScores,
     allPops: playerPops,
     score: playerScores[network.playerId] || 0,
@@ -644,10 +692,9 @@ function startBonusRound(bonusNumber = 1) {
     statusColor: '#38bdf8',
   });
 
-  for (let i = 0; i < 6; i++) {
-    if (isJungle) spawnCritter(i % 2 === 0 ? 'monkey' : 'snake', true);
-    else if (isMtn) spawnCritter(i % 2 === 0 ? 'hawk' : 'marmot', true);
-    else spawnCritter(i % 2 === 0 ? 'rabbit' : 'squirrel', i % 2 === 0);
+  const initialCount = isJungle ? 18 : 14;
+  for (let i = 0; i < initialCount; i++) {
+    spawnBonusSwarmTarget(bonusNumber);
   }
 
   network.broadcast({
@@ -659,7 +706,7 @@ function startBonusRound(bonusNumber = 1) {
     pops: playerPops,
     statusText,
     statusColor: '#38bdf8',
-    roundHeader: 'BONUS FRENZY',
+    roundHeader: hdr,
   });
 }
 
@@ -667,8 +714,10 @@ function enterBetweenRounds(nextStage = 'mountain') {
   if (!network.isHost) return;
   const isJungleNext = nextStage === 'jungle';
   gameState = isJungleNext ? 'BETWEEN_ROUNDS_2' : 'BETWEEN_ROUNDS_1';
+  syncBonusModePresentation(gameState);
   roundTimer = 0;
   clearAllTargets();
+  syncBonusModePresentation(gameState);
 
   sound.playRoundComplete();
   const label = isJungleNext ? 'JUNGLE' : 'MOUNTAINS';
@@ -705,6 +754,7 @@ function enterBetweenRounds(nextStage = 'mountain') {
 function finishMatch() {
   if (!network.isHost) return;
   gameState = 'MATCH_COMPLETE';
+  syncBonusModePresentation(gameState);
   clearAllTargets();
 
   sound.playRoundComplete();
@@ -853,13 +903,15 @@ function executeFx(fx) {
 
   if (fx.fxType === 'kill') {
     const isBoss = fx.kind === 'bear' || fx.kind === 'yeti' || fx.kind === 'gorilla';
-    const splinters = isBoss ? 52 : 30;
-    const chips = isBoss ? 22 : 12;
-    particles.spawnWoodSplinters(point, dir, splinters, chips, isBoss ? 1.35 : 1.1);
-    particles.spawnSawdustPuff(point, isBoss ? 12 : 7);
+    const isSwarm = fx.kind === 'frog' || fx.kind === 'snow_hare' || fx.kind === 'butterfly';
+    const splinters = isBoss ? 52 : isSwarm ? 12 : 30;
+    const chips = isBoss ? 22 : isSwarm ? 4 : 12;
+    particles.spawnWoodSplinters(point, dir, splinters, chips, isBoss ? 1.35 : isSwarm ? 0.95 : 1.1);
+    particles.spawnSawdustPuff(point, isBoss ? 12 : isSwarm ? 3 : 7);
     if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#fbbf24');
 
-    sound.playWoodShatter();
+    if (isSwarm) sound.playWoodCrack();
+    else sound.playWoodShatter();
     sound.playWoodClatter();
     if (fx.kind === 'doe' || fx.kind === 'ibex_female' || fx.kind === 'boar_female') {
       sound.playPenaltyBuzzer();
@@ -939,15 +991,16 @@ function resolveShotAuthoritatively(shot) {
         network.broadcast(fxPayload);
 
         if (
-          (gameState === 'BONUS_1' ||
-            gameState === 'BONUS_2' ||
-            gameState === 'BONUS_3' ||
-            gameState === 'ROUND_1' ||
-            gameState === 'ROUND_2' ||
-            gameState === 'ROUND_3') &&
+          (gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3') &&
           popData.isBonus
         ) {
-          spawnCritter(null, gameState.startsWith('BONUS') || Math.random() < 0.45);
+          const bNum = gameState === 'BONUS_3' ? 3 : gameState === 'BONUS_2' ? 2 : 1;
+          spawnBonusSwarmTarget(bNum);
+        } else if (
+          (gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3') &&
+          popData.isBonus
+        ) {
+          spawnCritter(null, Math.random() < 0.45);
         }
 
         if (isBoss && popData.isFatal) {
@@ -1041,7 +1094,11 @@ network.onStateSnapshot = (snap) => {
     if (snap.biome && snap.biome !== currentBiome) {
       applyBiomePresentation(snap.biome);
     }
+    const prevState = gameState;
     gameState = snap.gameState;
+    if (gameState !== prevState) {
+      syncBonusModePresentation(gameState);
+    }
     roundTimer = snap.roundTimer;
     if (snap.scores) playerScores = { ...playerScores, ...snap.scores };
     if (snap.pops) playerPops = { ...playerPops, ...snap.pops };
@@ -1090,6 +1147,12 @@ network.onStateSnapshot = (snap) => {
           a = new WoodenMonkey({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         } else if (e.kind === 'snake') {
           a = new WoodenSnake({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'frog') {
+          a = new WoodenFrog({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+        } else if (e.kind === 'snow_hare') {
+          a = new WoodenSnowHare({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+        } else if (e.kind === 'butterfly') {
+          a = new WoodenButterfly({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         }
         if (a) {
           a.networkId = e.id;
@@ -1221,8 +1284,20 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener('pointerdown', (e) => {
   if (renderer.xr.isPresenting) return;
   if (e.button === 0 && !e.target.closest('#hud')) {
+    isTriggerHeld = true;
+    autoFireTimer = UZI_FIRE_INTERVAL;
     handleShot();
   }
+});
+
+window.addEventListener('pointerup', () => {
+  isTriggerHeld = false;
+});
+window.addEventListener('pointercancel', () => {
+  isTriggerHeld = false;
+});
+window.addEventListener('blur', () => {
+  isTriggerHeld = false;
 });
 
 // --- WebXR Both-Hand Controllers ---
@@ -1250,6 +1325,7 @@ function registerXRController(ctrl) {
   });
 
   ctrl.addEventListener('disconnected', () => {
+    if (ctrl === activeController) isTriggerHeld = false;
     const meta = controllerMeta.get(ctrl);
     if (meta) meta.connected = false;
     if (ctrl === activeController) {
@@ -1275,7 +1351,15 @@ function registerXRController(ctrl) {
       userPinnedHand = true;
       attachPistolToController(ctrl);
     }
+    isTriggerHeld = true;
+    autoFireTimer = UZI_FIRE_INTERVAL;
     handleShot();
+  });
+
+  ctrl.addEventListener('selectend', () => {
+    if (ctrl === activeController) {
+      isTriggerHeld = false;
+    }
   });
 
   playerRig.add(ctrl);
@@ -1303,6 +1387,7 @@ function setupXRControllers() {
   });
 
   renderer.xr.addEventListener('sessionend', () => {
+    isTriggerHeld = false;
     activeSession = null;
     activeController = null;
     userPinnedHand = false;
@@ -1431,9 +1516,25 @@ function animate(currentTime) {
       if (primaryCount < 4) spawnPrimaryAnimal(Math.random() < 0.65);
       if (critterCount < 3) spawnCritter(null, Math.random() < 0.45);
     } else if (gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3') {
+      const bNum = gameState === 'BONUS_3' ? 3 : gameState === 'BONUS_2' ? 2 : 1;
+      const desired = bNum === 3 ? 18 : 14;
       const alive = targets.filter((a) => a.isAlive).length;
-      if (alive < 7) spawnCritter(null, Math.random() < 0.55);
+      for (let k = alive; k < desired; k++) {
+        spawnBonusSwarmTarget(bNum);
+      }
     }
+  }
+
+  if (isTriggerHeld && pistol && pistol.weaponMode === 'uzi') {
+    autoFireTimer -= dt;
+    if (autoFireTimer <= 0) {
+      autoFireTimer = UZI_FIRE_INTERVAL;
+      handleShot();
+    }
+  }
+
+  if (bonusWeather) {
+    bonusWeather.update(dt);
   }
 
   for (let i = targets.length - 1; i >= 0; i--) {
@@ -1546,6 +1647,7 @@ async function boot() {
   }
 
   stage = new WoodenStage(scene);
+  bonusWeather = new BonusWeatherSystem(scene, { hemiLight, keyLight, warmFillNear, warmFillFar });
   counter = new WoodenCounter(scene);
   scoreboard = new Scoreboard(scene);
   pistol = new VintagePistol(scene, camera);

@@ -24,6 +24,12 @@ const AUDIO_FILES = [
   'wood_clatter',
   'hinge_popup',
   'track_rumble',
+  'bonus_rain',
+  'bonus_thunder',
+  'frog_croak',
+  'bonus_blizzard',
+  'hare_hop',
+  'bonus_jungle_sun',
 ];
 
 class SoundEngine {
@@ -42,6 +48,12 @@ class SoundEngine {
     this.proceduralAmbienceActive = false;
     this.proceduralWindSource = null;
     this.proceduralWindGain = null;
+
+    this.weatherMode = 'none';
+    this.weatherSource = null;
+    this.weatherGain = null;
+    this.lastCroakTime = 0;
+    this.lastHareHopTime = 0;
 
     this.init = this.init.bind(this);
     this.ensureContext = this.ensureContext.bind(this);
@@ -228,6 +240,128 @@ class SoundEngine {
     this._synthPistolShot();
   }
 
+  playUziShot() {
+    const rate = 1.32 + Math.random() * 0.16;
+    if (this.playSample('pistol_shot', { volume: 0.56, playbackRate: rate })) return;
+    this._synthUziShot();
+  }
+
+  playThunderclap() {
+    const rate = 0.94 + Math.random() * 0.12;
+    if (this.playSample('bonus_thunder', { volume: 1.0, playbackRate: rate })) return;
+    this._synthThunderclap();
+  }
+
+  playFrogCroak() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastCroakTime < 550) return;
+    this.lastCroakTime = now;
+    const rate = 0.85 + Math.random() * 0.40;
+    this.playSample('frog_croak', { volume: 0.50, playbackRate: rate });
+  }
+
+  playHareHop() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastHareHopTime < 450) return;
+    this.lastHareHopTime = now;
+    const rate = 0.90 + Math.random() * 0.28;
+    this.playSample('hare_hop', { volume: 0.50, playbackRate: rate });
+  }
+
+  startWeatherAudio(mode = 'storm') {
+    this.ensureContext();
+    if (!this.ctx) return;
+    if (this.weatherMode === mode && this.weatherSource) return;
+
+    this.stopWeatherAudio(true);
+    this.weatherMode = mode;
+    if (mode !== 'storm' && mode !== 'blizzard' && mode !== 'sunsteam') {
+      this.weatherMode = 'none';
+      return;
+    }
+
+    // Duck regular biome bed while intense bonus weather track plays
+    if (this.currentAmbienceGain) {
+      const now = this.ctx.currentTime;
+      try {
+        this.currentAmbienceGain.gain.cancelScheduledValues(now);
+        this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
+        this.currentAmbienceGain.gain.linearRampToValueAtTime(0.04, now + 0.6);
+      } catch (_) {}
+    }
+
+    const sampleKey =
+      mode === 'storm' ? 'bonus_rain' : mode === 'blizzard' ? 'bonus_blizzard' : 'bonus_jungle_sun';
+    const buffer = this.audioBuffers.get(sampleKey);
+    const now = this.ctx.currentTime;
+
+    try {
+      if (buffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = buffer;
+        src.loop = true;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.52, now + 0.8);
+        src.connect(g);
+        g.connect(this.masterGain);
+        src.start(now);
+        this.weatherSource = src;
+        this.weatherGain = g;
+      } else if (this.noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(
+          mode === 'storm' ? 1400 : mode === 'blizzard' ? 480 : 2400,
+          now
+        );
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(mode === 'sunsteam' ? 0.08 : 0.18, now + 0.8);
+        src.connect(filter);
+        filter.connect(g);
+        g.connect(this.masterGain);
+        src.start(now);
+        this.weatherSource = src;
+        this.weatherGain = g;
+      }
+    } catch (_) {}
+  }
+
+  stopWeatherAudio(skipAmbienceRestore = false) {
+    this.weatherMode = 'none';
+    if (this.ctx && this.weatherSource && this.weatherGain) {
+      const oldSrc = this.weatherSource;
+      const oldGain = this.weatherGain;
+      this.weatherSource = null;
+      this.weatherGain = null;
+      const now = this.ctx.currentTime;
+      try {
+        oldGain.gain.cancelScheduledValues(now);
+        oldGain.gain.setValueAtTime(oldGain.gain.value, now);
+        oldGain.gain.linearRampToValueAtTime(0.001, now + 0.45);
+        setTimeout(() => {
+          try {
+            oldSrc.stop();
+            oldSrc.disconnect();
+            oldGain.disconnect();
+          } catch (_) {}
+        }, 500);
+      } catch (_) {}
+    }
+    if (!skipAmbienceRestore && this.ctx && this.currentAmbienceGain) {
+      const now = this.ctx.currentTime;
+      try {
+        this.currentAmbienceGain.gain.cancelScheduledValues(now);
+        this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
+        this.currentAmbienceGain.gain.linearRampToValueAtTime(0.24, now + 0.7);
+      } catch (_) {}
+    }
+  }
+
   playCorkPop() {
     this.playPistolShot();
   }
@@ -352,6 +486,44 @@ class SoundEngine {
   }
 
   // --- Procedural Web Audio Fallbacks ---
+  _synthUziShot() {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.045);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.55, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.05);
+  }
+
+  _synthThunderclap() {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.frequency.exponentialRampToValueAtTime(110, now + 1.5);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.95, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 1.65);
+  }
+
   _synthPistolShot() {
     if (!this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;

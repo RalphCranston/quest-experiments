@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cloneModel } from './assets.js';
 import { TRACK_LANES, HAWK_WIRE_LANES, HAWK_WIRE_Y, getStageFloorY } from './woodenStage.js';
+import { getSnowFloorY, getWaterFloorY } from './bonusWeather.js';
 import { sound } from './audio.js';
 
 function zonePartFromName(pieceName) {
@@ -69,20 +70,38 @@ class WoodenCutoutTarget {
 
     // Group Hierarchy: group -> trolley + hingePivot -> flipGroup -> cutoutRoot -> Piece_*
     this.group = new THREE.Group();
+    const isHop = this.mode === 'hop';
+    const isSnowPeek = this.mode === 'snow_peek';
+    const isFlutter = this.mode === 'flutter';
+    const isSwarm = isHop || isSnowPeek || isFlutter;
+
     const laneZ =
       position !== null
         ? position.z
-        : this.mode === 'wire'
-          ? HAWK_WIRE_LANES[Math.floor(Math.random() * HAWK_WIRE_LANES.length)]
-          : TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+        : isSwarm
+          ? -4.0 - Math.random() * 11.0
+          : this.mode === 'wire'
+            ? HAWK_WIRE_LANES[Math.floor(Math.random() * HAWK_WIRE_LANES.length)]
+            : TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
     const startX =
       position !== null
         ? position.x
-        : this.dirX > 0
-          ? -7.3
-          : 7.3;
+        : isSwarm
+          ? (Math.random() - 0.5) * 12.6
+          : this.dirX > 0
+            ? -7.3
+            : 7.3;
 
-    const initialY = this.mode === 'wire' ? (position?.y ?? HAWK_WIRE_Y - 0.56) : getStageFloorY(laneZ);
+    const initialY =
+      this.mode === 'wire'
+        ? position?.y ?? HAWK_WIRE_Y - 0.56
+        : isHop
+          ? getWaterFloorY(laneZ)
+          : isSnowPeek
+            ? getSnowFloorY(startX, laneZ) - 0.44
+            : isFlutter
+              ? position?.y ?? 1.15 + Math.random() * 2.5
+              : getStageFloorY(laneZ);
     this.baseWireY = initialY;
     this.group.position.set(startX, initialY, laneZ);
 
@@ -93,7 +112,7 @@ class WoodenCutoutTarget {
       );
       hanger.position.set(0, 0.35 + (HAWK_WIRE_Y - initialY) * 0.5, 0);
       this.group.add(hanger);
-    } else {
+    } else if (!isSwarm) {
       const trolley = cloneModel('trolley_hinge');
       if (trolley) {
         this.group.add(trolley);
@@ -101,7 +120,7 @@ class WoodenCutoutTarget {
     }
 
     this.hingePivot = new THREE.Group();
-    this.hingePivot.position.set(0, this.mode === 'wire' ? 0 : 0.04 + yOffset, 0);
+    this.hingePivot.position.set(0, this.mode === 'wire' || isSwarm ? 0 : 0.04 + yOffset, 0);
     this.hingeAngle = this.mode === 'popup' ? -Math.PI * 0.5 : 0.0;
     this.hingeTarget = 0.0;
     this.hingeVel = this.mode === 'popup' ? 11.5 : 0.0;
@@ -117,9 +136,39 @@ class WoodenCutoutTarget {
           : -1;
     this.hingePivot.add(this.flipGroup);
 
+    if (isHop) {
+      this.hopStartX = startX;
+      this.hopStartZ = laneZ;
+      this.hopTargetX = startX;
+      this.hopTargetZ = laneZ;
+      this.hopProgress = 1.0;
+      this.hopDuration = 0.48;
+      this.hopHeight = 0.65;
+      this.hopPause = Math.random() * 0.15;
+    } else if (isSnowPeek) {
+      const sy = getSnowFloorY(startX, laneZ);
+      this.snowHiddenY = sy - 0.44;
+      this.snowPeekY = sy - 0.04;
+      this.peekPhase = 'rising';
+      this.holdTimer = 1.2 + Math.random() * 1.0;
+      this.bobPhase = Math.random() * Math.PI * 2;
+      if (Math.random() < 0.4) sound.playHareHop();
+    } else if (isFlutter) {
+      this.flutterTarget = new THREE.Vector3(
+        (Math.random() - 0.5) * 12.6,
+        0.95 + Math.random() * 2.9,
+        -4.0 - Math.random() * 11.0
+      );
+      this.flutterTimer = 0.35 + Math.random() * 0.55;
+      this.flutterPhase = Math.random() * Math.PI * 2;
+      this.flapFreq = 18.0 + Math.random() * 6.0;
+    }
+
     this.pieces = [];
     this.hitboxes = [];
     this._buildCutout();
+    this.wingL = this.cutoutRoot ? this.cutoutRoot.getObjectByName('Piece_WingL') : null;
+    this.wingR = this.cutoutRoot ? this.cutoutRoot.getObjectByName('Piece_WingR') : null;
 
     if (this.mode === 'popup') {
       sound.playHingePopup();
@@ -193,13 +242,25 @@ class WoodenCutoutTarget {
   }
 
   _buildHeadlessFallback() {
+    if (this.kind === 'butterfly') {
+      return buildFallbackCutoutGroup(
+        [
+          ['Piece_WingL', -0.11, 0.14, 0.14, 0.24],
+          ['Piece_WingR', 0.11, 0.14, 0.14, 0.24],
+          ['Piece_Body', 0.0, 0.14, 0.06, 0.20],
+        ],
+        0x0284c7
+      );
+    }
     if (
       this.kind === 'squirrel' ||
       this.kind === 'rabbit' ||
       this.kind === 'marmot' ||
       this.kind === 'hawk' ||
       this.kind === 'monkey' ||
-      this.kind === 'snake'
+      this.kind === 'snake' ||
+      this.kind === 'frog' ||
+      this.kind === 'snow_hare'
     ) {
       const thirdName =
         this.kind === 'squirrel' || this.kind === 'monkey' || this.kind === 'snake'
@@ -495,6 +556,91 @@ class WoodenCutoutTarget {
       }
     }
 
+    if (this.mode === 'hop') {
+      if (this.hopPause > 0) {
+        this.hopPause -= dt;
+        this.group.position.y = getWaterFloorY(this.group.position.z);
+        this.hingePivot.rotation.z = 0;
+        if (this.hopPause <= 0) {
+          this.hopStartX = this.group.position.x;
+          this.hopStartZ = this.group.position.z;
+          const dx = (Math.random() - 0.5) * 3.4;
+          const dz = (Math.random() - 0.5) * 3.0;
+          this.hopTargetX = Math.max(-6.6, Math.min(6.6, this.hopStartX + dx));
+          this.hopTargetZ = Math.max(-15.0, Math.min(-3.8, this.hopStartZ + dz));
+          this.flipGroup.scale.x = this.hopTargetX >= this.hopStartX ? 1 : -1;
+          this.hopDuration = 0.42 + Math.random() * 0.24;
+          this.hopHeight = 0.46 + Math.random() * 0.44;
+          this.hopProgress = 0;
+          if (Math.random() < 0.28) sound.playFrogCroak();
+        }
+        return;
+      }
+
+      this.hopProgress = Math.min(1.0, this.hopProgress + dt / this.hopDuration);
+      const nx = THREE.MathUtils.lerp(this.hopStartX, this.hopTargetX, this.hopProgress);
+      const nz = THREE.MathUtils.lerp(this.hopStartZ, this.hopTargetZ, this.hopProgress);
+      const arcY = Math.sin(this.hopProgress * Math.PI) * this.hopHeight;
+      this.group.position.set(nx, getWaterFloorY(nz) + arcY, nz);
+      this.hingePivot.rotation.z = Math.cos(this.hopProgress * Math.PI) * 0.28;
+      if (this.hopProgress >= 1.0) {
+        this.hopPause = 0.08 + Math.random() * 0.16;
+      }
+      return;
+    }
+
+    if (this.mode === 'snow_peek') {
+      this.bobPhase += dt * 7.0;
+      if (this.peekPhase === 'rising') {
+        this.group.position.y += 2.6 * dt;
+        if (this.group.position.y >= this.snowPeekY) {
+          this.group.position.y = this.snowPeekY;
+          this.peekPhase = 'hold';
+        }
+      } else if (this.peekPhase === 'hold') {
+        this.group.position.y = this.snowPeekY + Math.sin(this.bobPhase) * 0.015;
+        this.holdTimer -= dt;
+        if (this.holdTimer <= 0) {
+          this.peekPhase = 'ducking';
+        }
+      } else {
+        this.group.position.y -= 2.4 * dt;
+        if (this.group.position.y <= this.snowHiddenY) {
+          this.isAlive = false;
+          this.escaped = true;
+        }
+      }
+      return;
+    }
+
+    if (this.mode === 'flutter') {
+      this.flutterTimer -= dt;
+      if (this.flutterTimer <= 0) {
+        this.flutterTimer = 0.45 + Math.random() * 0.50;
+        this.flutterTarget.set(
+          Math.max(-6.5, Math.min(6.5, this.group.position.x + (Math.random() - 0.5) * 4.4)),
+          Math.max(0.95, Math.min(3.95, this.group.position.y + (Math.random() - 0.5) * 2.0)),
+          Math.max(-15.2, Math.min(-4.0, this.group.position.z + (Math.random() - 0.5) * 4.0))
+        );
+      }
+
+      const t = this.stateTimer + this.flutterPhase;
+      this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, this.flutterTarget.x, Math.min(1, dt * 2.8)) + Math.sin(t * 7.3) * dt * 1.45;
+      this.group.position.y = THREE.MathUtils.lerp(this.group.position.y, this.flutterTarget.y, Math.min(1, dt * 2.8)) + Math.cos(t * 9.1) * dt * 1.25;
+      this.group.position.z = THREE.MathUtils.lerp(this.group.position.z, this.flutterTarget.z, Math.min(1, dt * 2.8)) + Math.sin(t * 6.4) * dt * 1.2;
+
+      this.group.position.x = Math.max(-6.7, Math.min(6.7, this.group.position.x));
+      this.group.position.y = Math.max(0.75, Math.min(4.2, this.group.position.y));
+      this.group.position.z = Math.max(-15.5, Math.min(-3.8, this.group.position.z));
+
+      this.hingePivot.rotation.z = Math.sin(t * 5.2) * 0.22;
+      this.hingePivot.rotation.y = Math.sin(t * 2.4) * 0.35;
+      const flap = Math.sin(this.stateTimer * this.flapFreq) * 0.68;
+      if (this.wingL) this.wingL.rotation.y = flap;
+      if (this.wingR) this.wingR.rotation.y = -flap;
+      return;
+    }
+
     // Mechanical spring hinge dynamics (pop-up & gunshot recoil)
     const springK = 140.0;
     const damping = 13.0;
@@ -712,6 +858,57 @@ export class WoodenSnake extends WoodenCutoutTarget {
       position,
       dirX,
       popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenFrog extends WoodenCutoutTarget {
+  constructor({ mode = 'hop', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'frog',
+      modelName: 'cutout_frog',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 3.2,
+      mode,
+      position,
+      dirX,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenSnowHare extends WoodenCutoutTarget {
+  constructor({ mode = 'snow_peek', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'snow_hare',
+      modelName: 'cutout_snow_hare',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 2.6,
+      mode,
+      position,
+      dirX,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenButterfly extends WoodenCutoutTarget {
+  constructor({ mode = 'flutter', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'butterfly',
+      modelName: 'cutout_morpho',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 3.4,
+      mode,
+      position,
+      dirX,
       yOffset,
     });
   }

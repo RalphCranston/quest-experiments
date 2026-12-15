@@ -6,6 +6,7 @@ const textures = new Map();
 
 const GLB_NAMES = [
   'vintage_pistol',
+  'vintage_uzi',
   'bullseye_paddle',
   'gallery_lantern',
   'trolley_hinge',
@@ -34,6 +35,9 @@ const GLB_NAMES = [
   'cutout_gorilla_maul',
   'scenery_jungle_tree',
   'scenery_jungle_bush',
+  'cutout_frog',
+  'cutout_snow_hare',
+  'cutout_morpho',
 ];
 
 const TEXTURE_DEFS = [
@@ -72,11 +76,14 @@ const TEXTURE_DEFS = [
   { name: 'cutout_gorilla_maul', url: './textures/cutout_gorilla_maul.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'scenery_jungle_tree', url: './textures/scenery_jungle_tree.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'scenery_jungle_bush', url: './textures/scenery_jungle_bush.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_frog', url: './textures/cutout_frog.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_snow_hare', url: './textures/cutout_snow_hare.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_morpho', url: './textures/cutout_morpho.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
 ];
 
 function convertMaterials(name, root, loadedTextures) {
   const isCutout = name.startsWith('cutout_') || name.startsWith('scenery_');
-  const isPistol = name === 'vintage_pistol';
+  const isPistol = name === 'vintage_pistol' || name === 'vintage_uzi';
   const isLantern = name === 'gallery_lantern';
 
   const cutoutTex = isCutout ? loadedTextures.get(name) || null : null;

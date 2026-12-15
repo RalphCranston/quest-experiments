@@ -139,7 +139,7 @@ def bilinear_resize_rgba(arr, new_h, new_w):
     return out.astype(np.float32)
 
 
-def isolate_cutout_png(raw_name, out_name, max_dim=768):
+def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
     raw_path = os.path.join(RAW_DIR, raw_name)
     out_path = os.path.join(TEX_DIR, out_name)
 
@@ -155,7 +155,11 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768):
     lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
     sat = np.divide(diff, cmax, out=np.zeros_like(diff), where=cmax > 1e-4)
 
-    is_bg_candidate = ((cmin > 0.78) & (diff < 0.17)) | ((lum > 0.87) & (sat < 0.14))
+    if bg_mode == "chroma_green":
+        g = rgb[:, :, 1]
+        is_bg_candidate = (g > 0.45) & ((g - rgb[:, :, 0]) > 0.14) & ((g - rgb[:, :, 2]) > 0.14)
+    else:
+        is_bg_candidate = ((cmin > 0.78) & (diff < 0.17)) | ((lum > 0.87) & (sat < 0.14))
 
     visited = np.zeros((h, w), dtype=bool)
     q = deque()
@@ -198,9 +202,21 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768):
     adj_bg[:, 1:] |= visited[:, :-1]
     adj_bg[:, :-1] |= visited[:, 1:]
     edge_px = (~visited) & adj_bg
-    alpha = np.where(edge_px & (lum > 0.72), 0.35, alpha)
-    alpha = np.where(edge_px & (lum <= 0.72), 0.78, alpha)
-    rgb[edge_px & (lum > 0.72)] *= 0.65
+    if bg_mode == "chroma_green":
+        adj2 = adj_bg.copy()
+        adj2[1:, :] |= adj_bg[:-1, :]
+        adj2[:-1, :] |= adj_bg[1:, :]
+        adj2[:, 1:] |= adj_bg[:, :-1]
+        adj2[:, :-1] |= adj_bg[:, 1:]
+        rim_px = (~visited) & adj2
+        alpha = np.where(edge_px, 0.45, alpha)
+        green_excess = rgb[:, :, 1] - np.maximum(rgb[:, :, 0], rgb[:, :, 2])
+        despill = rim_px & (green_excess > 0.0)
+        rgb[:, :, 1] = np.where(despill, np.maximum(rgb[:, :, 0], rgb[:, :, 2]), rgb[:, :, 1])
+    else:
+        alpha = np.where(edge_px & (lum > 0.72), 0.35, alpha)
+        alpha = np.where(edge_px & (lum <= 0.72), 0.78, alpha)
+        rgb[edge_px & (lum > 0.72)] *= 0.65
 
     px[:, :, :3] = np.clip(rgb, 0.0, 1.0)
     px[:, :, 3] = alpha
@@ -524,6 +540,7 @@ def build_smooth_cutout(
     thickness_m,
     slice_tree,
     add_hinge=True,
+    butterfly_wing_pivots=False,
 ):
     clear_scene()
     png_path = os.path.join(TEX_DIR, png_name)
@@ -585,7 +602,12 @@ def build_smooth_cutout(
             pbm.free()
             continue
 
-        cx = sum(v.co.x for v in pbm.verts) / len(pbm.verts)
+        if butterfly_wing_pivots and zname == "Piece_WingL":
+            cx = max(v.co.x for v in pbm.verts)
+        elif butterfly_wing_pivots and zname == "Piece_WingR":
+            cx = min(v.co.x for v in pbm.verts)
+        else:
+            cx = sum(v.co.x for v in pbm.verts) / len(pbm.verts)
         cz = sum(v.co.z for v in pbm.verts) / len(pbm.verts)
         for v in pbm.verts:
             v.co.x -= cx
@@ -787,6 +809,21 @@ def make_three_piece_tree(tail_name="Piece_Tail"):
     )
 
 
+THREE_PIECE_BUTTERFLY_TREE = (
+    "split",
+    (0.43, 0.50),
+    (-1.0, 0.0),
+    ("leaf", "Piece_WingL"),
+    (
+        "split",
+        (0.57, 0.50),
+        (1.0, 0.0),
+        ("leaf", "Piece_WingR"),
+        ("leaf", "Piece_Body"),
+    ),
+)
+
+
 EIGHT_PIECE_BOSS_TREE = (
     "split",
     (0.50, 0.27),
@@ -883,6 +920,74 @@ def build_vintage_pistol():
     export_glb("vintage_pistol.glb")
 
 
+def build_vintage_uzi():
+    """Gallery Micro-Uzi SMG: barrel along Blender +Y (Three.js -Z forward), +Z up."""
+    clear_scene()
+    steel_mat = make_mat("SlideBluedSteel", (0.11, 0.13, 0.17), roughness=0.28, metallic=0.88)
+    frame_mat = make_mat("FrameBluedSteel", (0.14, 0.15, 0.18), roughness=0.38, metallic=0.82)
+    walnut_mat = make_mat("WalnutGrip", (0.34, 0.17, 0.09), roughness=0.52, metallic=0.0)
+    brass_mat = make_mat("BrassTrim", (0.86, 0.65, 0.22), roughness=0.24, metallic=0.90)
+    sight_mat = make_mat("BrassSight", (0.98, 0.80, 0.28), roughness=0.15, metallic=0.0)
+
+    # Boxy stamped steel receiver (centered around grip)
+    add_box("UziReceiver", (0, 0.005, 0.028), (0.040, 0.200, 0.044), steel_mat, bevel=0.003)
+    # Top cover ribs & charging knob
+    add_box("TopCover", (0, 0.002, 0.052), (0.032, 0.172, 0.008), frame_mat, bevel=0.002)
+    add_cylinder("ChargingKnob", (0, -0.018, 0.062), 0.010, 0.008, 0.016, 10, frame_mat)
+    # Ventilated front barrel shroud nut + protruding SMG barrel
+    add_cylinder(
+        "BarrelShroud",
+        (0, 0.125, 0.028),
+        0.015,
+        0.014,
+        0.045,
+        12,
+        frame_mat,
+        rot=(math.pi / 2, 0, 0),
+    )
+    add_cylinder(
+        "UziBarrel",
+        (0, 0.175, 0.028),
+        0.0085,
+        0.0085,
+        0.082,
+        12,
+        steel_mat,
+        rot=(math.pi / 2, 0, 0),
+    )
+    # Walnut foregrip cheek panels flanking forward receiver
+    for side in (-1, 1):
+        add_box(
+            f"ForegripWood_{side}",
+            (side * 0.021, 0.062, 0.022),
+            (0.007, 0.072, 0.028),
+            walnut_mat,
+            bevel=0.002,
+        )
+        add_box(
+            f"GripWalnut_{side}",
+            (side * 0.015, -0.016, -0.048),
+            (0.007, 0.036, 0.076),
+            walnut_mat,
+            bevel=0.002,
+            rot=(0.14, 0, 0),
+        )
+    # Center pistol grip & trigger guard
+    add_box("UziGrip", (0, -0.016, -0.050), (0.028, 0.044, 0.096), frame_mat, bevel=0.003, rot=(0.14, 0, 0))
+    add_box("UziGuard", (0, 0.026, -0.018), (0.014, 0.046, 0.006), frame_mat, bevel=0.001)
+    add_box("UziTrigger", (0, 0.022, -0.004), (0.005, 0.008, 0.022), brass_mat, rot=(-0.3, 0, 0))
+    # Extended 32-round vertical steel magazine protruding cleanly from bottom of grip
+    add_box("StickMagazine", (0, -0.026, -0.135), (0.021, 0.032, 0.132), frame_mat, bevel=0.002, rot=(0.14, 0, 0))
+    add_box("MagFloorplate", (0, -0.036, -0.200), (0.025, 0.036, 0.008), brass_mat, bevel=0.001, rot=(0.14, 0, 0))
+    # Iron sights + bright brass front bead
+    add_box("FrontSightPost", (0, 0.095, 0.058), (0.006, 0.009, 0.012), frame_mat)
+    add_sphere("FrontBead", (0, 0.095, 0.065), (0.0028, 0.0028, 0.0028), sight_mat, 8, 5)
+    for side in (-0.009, 0.009):
+        add_box(f"RearEar_{side}", (side, -0.086, 0.058), (0.005, 0.008, 0.010), frame_mat)
+
+    export_glb("vintage_uzi.glb")
+
+
 def build_bullseye_paddle():
     clear_scene()
     front_mat = make_mat("PaddleFront", (0.94, 0.89, 0.78), roughness=0.68)
@@ -942,39 +1047,43 @@ def build_trolley_hinge():
 
 
 if __name__ == "__main__":
-    # 1. Isolate ALL 25 painted-wood cutouts (9 Temperate + 8 Snowy Mountain + 8 Tropical Jungle)
+    # 1. Isolate ALL 28 painted-wood cutouts (9 Temperate + 8 Snowy Mountain + 8 Tropical Jungle + 3 Bonus Swarm)
     cutout_jobs = [
         # Temperate biome
-        ("cutout_buck_raw.jpg", "cutout_buck.png", 768),
-        ("cutout_doe_raw.jpg", "cutout_doe.png", 768),
-        ("cutout_squirrel_raw.jpg", "cutout_squirrel.png", 512),
-        ("cutout_rabbit_raw.jpg", "cutout_rabbit.png", 512),
-        ("cutout_bear_charge_raw.jpg", "cutout_bear_charge.png", 768),
-        ("cutout_bear_maul_raw.jpg", "cutout_bear_maul.png", 768),
-        ("scenery_pine_raw.jpg", "scenery_pine.png", 768),
-        ("scenery_stump_bush_raw.jpg", "scenery_stump_bush.png", 512),
-        ("scenery_log_rock_raw.jpg", "scenery_log_rock.png", 512),
+        ("cutout_buck_raw.jpg", "cutout_buck.png", 768, "white"),
+        ("cutout_doe_raw.jpg", "cutout_doe.png", 768, "white"),
+        ("cutout_squirrel_raw.jpg", "cutout_squirrel.png", 512, "white"),
+        ("cutout_rabbit_raw.jpg", "cutout_rabbit.png", 512, "white"),
+        ("cutout_bear_charge_raw.jpg", "cutout_bear_charge.png", 768, "white"),
+        ("cutout_bear_maul_raw.jpg", "cutout_bear_maul.png", 768, "white"),
+        ("scenery_pine_raw.jpg", "scenery_pine.png", 768, "white"),
+        ("scenery_stump_bush_raw.jpg", "scenery_stump_bush.png", 512, "white"),
+        ("scenery_log_rock_raw.jpg", "scenery_log_rock.png", 512, "white"),
         # Snowy High Mountain biome
-        ("cutout_ibex_male_raw.jpg", "cutout_ibex_male.png", 768),
-        ("cutout_ibex_female_raw.jpg", "cutout_ibex_female.png", 768),
-        ("cutout_hawk_raw.jpg", "cutout_hawk.png", 512),
-        ("cutout_marmot_raw.jpg", "cutout_marmot.png", 512),
-        ("cutout_yeti_charge_raw.jpg", "cutout_yeti_charge.png", 768),
-        ("cutout_yeti_maul_raw.jpg", "cutout_yeti_maul.png", 768),
-        ("scenery_snow_pine_raw.jpg", "scenery_snow_pine.png", 768),
-        ("scenery_snow_boulder_raw.jpg", "scenery_snow_boulder.png", 512),
+        ("cutout_ibex_male_raw.jpg", "cutout_ibex_male.png", 768, "white"),
+        ("cutout_ibex_female_raw.jpg", "cutout_ibex_female.png", 768, "white"),
+        ("cutout_hawk_raw.jpg", "cutout_hawk.png", 512, "white"),
+        ("cutout_marmot_raw.jpg", "cutout_marmot.png", 512, "white"),
+        ("cutout_yeti_charge_raw.jpg", "cutout_yeti_charge.png", 768, "white"),
+        ("cutout_yeti_maul_raw.jpg", "cutout_yeti_maul.png", 768, "white"),
+        ("scenery_snow_pine_raw.jpg", "scenery_snow_pine.png", 768, "white"),
+        ("scenery_snow_boulder_raw.jpg", "scenery_snow_boulder.png", 512, "white"),
         # Tropical Jungle biome
-        ("cutout_boar_male_raw.jpg", "cutout_boar_male.png", 768),
-        ("cutout_boar_female_raw.jpg", "cutout_boar_female.png", 768),
-        ("cutout_monkey_raw.jpg", "cutout_monkey.png", 512),
-        ("cutout_snake_raw.jpg", "cutout_snake.png", 512),
-        ("cutout_gorilla_charge_raw.jpg", "cutout_gorilla_charge.png", 768),
-        ("cutout_gorilla_maul_raw.jpg", "cutout_gorilla_maul.png", 768),
-        ("scenery_jungle_tree_raw.jpg", "scenery_jungle_tree.png", 768),
-        ("scenery_jungle_bush_raw.jpg", "scenery_jungle_bush.png", 512),
+        ("cutout_boar_male_raw.jpg", "cutout_boar_male.png", 768, "white"),
+        ("cutout_boar_female_raw.jpg", "cutout_boar_female.png", 768, "white"),
+        ("cutout_monkey_raw.jpg", "cutout_monkey.png", 512, "white"),
+        ("cutout_snake_raw.jpg", "cutout_snake.png", 512, "white"),
+        ("cutout_gorilla_charge_raw.jpg", "cutout_gorilla_charge.png", 768, "white"),
+        ("cutout_gorilla_maul_raw.jpg", "cutout_gorilla_maul.png", 768, "white"),
+        ("scenery_jungle_tree_raw.jpg", "scenery_jungle_tree.png", 768, "white"),
+        ("scenery_jungle_bush_raw.jpg", "scenery_jungle_bush.png", 512, "white"),
+        # Weather Bonus Swarm Critters
+        ("cutout_frog_raw.jpg", "cutout_frog.png", 512, "white"),
+        ("cutout_snow_hare_raw.jpg", "cutout_snow_hare.png", 512, "chroma_green"),
+        ("cutout_morpho_raw.jpg", "cutout_morpho.png", 512, "white"),
     ]
-    for raw_n, out_n, md in cutout_jobs:
-        isolate_cutout_png(raw_n, out_n, md)
+    for raw_n, out_n, md, bg_m in cutout_jobs:
+        isolate_cutout_png(raw_n, out_n, md, bg_mode=bg_m)
 
     # 2. Export ALL 25 smooth routed-bevel 3D wooden cutout GLBs
     build_smooth_cutout("cutout_buck.png", "cutout_buck.glb", 1.45, 1.38, 0.028, SEVEN_PIECE_BUCK_TREE)
@@ -1005,10 +1114,24 @@ if __name__ == "__main__":
     build_smooth_cutout("scenery_jungle_tree.png", "scenery_jungle_tree.glb", 2.95, 4.45, 0.035, ("leaf", "Scenery_JungleTree"), add_hinge=False)
     build_smooth_cutout("scenery_jungle_bush.png", "scenery_jungle_bush.glb", 1.95, 1.05, 0.032, ("leaf", "Scenery_JungleBush"), add_hinge=False)
 
-    # 3. Export 4 weapon & hardware GLBs
+    build_smooth_cutout("cutout_frog.png", "cutout_frog.glb", 0.36, 0.28, 0.022, make_three_piece_tree("Piece_Hind"), add_hinge=False)
+    build_smooth_cutout("cutout_snow_hare.png", "cutout_snow_hare.glb", 0.38, 0.46, 0.024, make_three_piece_tree("Piece_Hind"), add_hinge=False)
+    build_smooth_cutout(
+        "cutout_morpho.png",
+        "cutout_morpho.glb",
+        0.38,
+        0.28,
+        0.018,
+        THREE_PIECE_BUTTERFLY_TREE,
+        add_hinge=False,
+        butterfly_wing_pivots=True,
+    )
+
+    # 3. Export 5 weapon & hardware GLBs
     build_vintage_pistol()
+    build_vintage_uzi()
     build_bullseye_paddle()
     build_gallery_lantern()
     build_trolley_hinge()
 
-    print("All 25 smooth cutout PNGs and 29 Timberline Gallery GLB models generated!")
+    print("All 28 smooth cutout PNGs and 33 Timberline Gallery GLB models generated!")
