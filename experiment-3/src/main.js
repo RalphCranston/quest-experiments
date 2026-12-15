@@ -1,150 +1,344 @@
 import * as THREE from 'three';
+import { preloadAssets } from './assets.js';
+import { setupXR } from './vr/xrSetup.js';
+import { createLocomotion } from './vr/locomotion.js';
+import { buildStudioRoom } from './scene/studioRoom.js';
+import { createFretboard3D } from './scene/fretboard3d.js';
+import { createHarmonicRig3D } from './scene/harmonicRig3d.js';
+import { createStudioBoardHud } from './ui/studioBoardHud.js';
+import { guitarSynth } from './audio/guitarSynth.js';
+import { MODULE_LIST, getPassedCount, getProgress, onProgressChange } from './state/progress.js';
+import { createFretboardModule } from './modules/fretboardModule.js';
+import { createIntervalsModule } from './modules/intervalsModule.js';
+import { createChordsModule } from './modules/chordsModule.js';
+import { createScalesModule } from './modules/scalesModule.js';
+import { createKeysModule } from './modules/keysModule.js';
+import { createGeminiModule } from './modules/geminiModule.js';
 
-const statusEl = document.getElementById('status');
-const btnVR = document.getElementById('btn-vr');
-const btnAR = document.getElementById('btn-ar');
-const btnGemini = document.getElementById('btn-gemini');
+async function boot() {
+  // Preload studio textures & Blender .glb models
+  await preloadAssets();
 
-// --- Scene, Camera, Renderer ---
-const scene = new THREE.Scene();
-const vrBgColor = new THREE.Color(0x0d1117);
-scene.background = vrBgColor;
+const hudEl = document.getElementById('hud');
+const xrLaunchWrap = document.getElementById('xr-launch-wrap');
+const btnArToggle = document.getElementById('btn-ar-toggle');
 
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 100);
-camera.position.set(0, 1.6, 2);
+let studioRoom = null;
+let fretboard = null;
+let harmonicRig = null;
+let hud = null;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.xr.enabled = true;
-document.body.appendChild(renderer.domElement);
-
-// --- Lighting ---
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334466, 1.2));
-const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
-dirLight.position.set(2, 4, 2);
-scene.add(dirLight);
-
-// --- Starter Reference Object (floating 1.5m in front of user) ---
-const cube = new THREE.Mesh(
-  new THREE.BoxGeometry(0.3, 0.3, 0.3),
-  new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.35, metalness: 0.2 })
-);
-cube.position.set(0, 1.4, -1.5);
-scene.add(cube);
-
-// Subtle floor grid (hidden automatically in AR passthrough)
-const grid = new THREE.GridHelper(10, 20, 0x30363d, 0x21262d);
-scene.add(grid);
-
-// --- WebXR Controllers ---
-const controller0 = renderer.xr.getController(0);
-const controller1 = renderer.xr.getController(1);
-scene.add(controller0, controller1);
-
-function onSelect() {
-  cube.material.color.setHex(Math.random() * 0xffffff);
+function applyARVisualState(isAR) {
+  studioRoom?.setRoomVisible(!isAR);
+  fretboard?.setARLayout(isAR);
+  harmonicRig?.setARLayout(isAR);
+  hud?.setARLayout(isAR);
+  hud?.setARState(isAR);
+  if (btnArToggle) {
+    btnArToggle.textContent = isAR ? '🏠 Studio View' : '👓 AR View';
+    btnArToggle.classList.toggle('ar-on', isAR);
+  }
 }
-controller0.addEventListener('selectstart', onSelect);
-controller1.addEventListener('selectstart', onSelect);
 
-// --- WebXR Session Handling (supports both VR and AR/Passthrough) ---
-let currentSession = null;
+const xr = setupXR({
+  onSessionChange(isXR) {
+    hudEl?.classList.toggle('hidden', isXR);
+    if (xrLaunchWrap) xrLaunchWrap.style.display = isXR ? 'none' : 'flex';
+  },
+  onARModeChange(isAR) {
+    applyARVisualState(isAR);
+  },
+});
 
-async function startXR(mode) {
-  if (!navigator.xr) return;
-  if (currentSession) {
-    await currentSession.end();
+let locomotion = null;
+
+studioRoom = buildStudioRoom({
+  onTeleport(pad) {
+    guitarSynth.unlock();
+    guitarSynth.playUiChime('select');
+    locomotion?.glideTo(pad.x, pad.z, pad.yaw);
+  },
+});
+xr.scene.add(studioRoom.root);
+
+locomotion = createLocomotion(xr.rig, xr.camera, studioRoom.roomBounds, xr.renderer.domElement);
+
+let activeModule = null;
+let currentMode = 'learn';
+
+fretboard = createFretboard3D({
+  onFretTrigger(node) {
+    guitarSynth.unlock();
+    activeModule?.onFretClick(node);
+  },
+});
+xr.scene.add(fretboard.root);
+
+harmonicRig = createHarmonicRig3D({
+  onNoteClick(pc) {
+    guitarSynth.unlock();
+    if (activeModule) {
+      activeModule.onClockNoteClick(pc);
+    } else {
+      guitarSynth.pluckNote(48 + pc);
+    }
+  },
+  onTowerSlotClick(slot, val) {
+    guitarSynth.unlock();
+    activeModule?.onTowerSlotClick(slot, val);
+  },
+});
+xr.scene.add(harmonicRig.root);
+
+function returnToMenu() {
+  if (activeModule) {
+    activeModule.stop();
+    activeModule = null;
+  }
+  studioRoom.setPostersVisible(true);
+  harmonicRig.setMode('clock');
+  harmonicRig.setClockHighlights(new Map(), { centerTitle: '12 Notes', centerSub: 'B-C & E-F = 1 fret' });
+  fretboard.setHighlights([], { showAllNoteNames: true });
+  hud.setMenuMode(true);
+  syncDesktopHud();
+}
+
+hud = createStudioBoardHud({
+  onSelectModule: (id) => startModule(id, 'learn'),
+  onReturnMenu: returnToMenu,
+  onSetMode: (mode) => {
+    currentMode = mode;
+    activeModule?.setMode(mode);
+    syncDesktopHud();
+  },
+  onRepeat: () => {
+    guitarSynth.unlock();
+    activeModule?.repeat();
+  },
+  onHint: () => {
+    guitarSynth.unlock();
+    activeModule?.hint();
+  },
+  onAskGemini: () => startModule('gemini', 'learn'),
+  onToggleAR: () => {
+    guitarSynth.unlock();
+    xr.toggleARMode();
+  },
+});
+xr.scene.add(hud.group);
+
+const modules = new Map();
+const registerModule = (mod) => modules.set(mod.id, mod);
+
+const modCtx = {
+  hud,
+  fretboard,
+  harmonicRig,
+  onSetPosters: (v) => studioRoom.setPostersVisible(v),
+};
+registerModule(createFretboardModule(modCtx));
+registerModule(createIntervalsModule(modCtx));
+registerModule(createChordsModule(modCtx));
+registerModule(createScalesModule(modCtx));
+registerModule(createKeysModule(modCtx));
+const geminiModule = createGeminiModule(modCtx);
+registerModule(geminiModule);
+
+function startModule(id, mode = 'learn') {
+  guitarSynth.unlock();
+  if (activeModule) activeModule.stop();
+  const next = modules.get(id) || null;
+  activeModule = next;
+  currentMode = mode;
+  if (!next) {
+    returnToMenu();
     return;
   }
+  hud.setMenuMode(false);
+  next.start(mode);
+  syncDesktopHud();
+}
 
-  const sessionInit =
-    mode === 'immersive-ar'
-      ? { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking', 'hit-test'] }
-      : { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] };
+// ============================================================================
+// Desktop HUD Wiring
+// ============================================================================
+const hudModuleButtons = document.getElementById('hud-module-buttons');
+const hudStats = document.getElementById('hud-stats');
+const btnLearnHud = document.getElementById('btn-mode-learn');
+const btnQuizHud = document.getElementById('btn-mode-quiz');
+const btnRepeatHud = document.getElementById('btn-repeat-hud');
+const btnHintHud = document.getElementById('btn-hint-hud');
+const btnMenuHud = document.getElementById('btn-menu-hud');
 
-  try {
-    const session = await navigator.xr.requestSession(mode, sessionInit);
-    currentSession = session;
+const hudBtnById = new Map();
+for (const meta of MODULE_LIST) {
+  const btn = document.createElement('button');
+  btn.className = 'hud-btn';
+  btn.textContent = `${meta.num}. ${meta.title}`;
+  btn.addEventListener('click', () => startModule(meta.id, 'learn'));
+  hudModuleButtons?.appendChild(btn);
+  hudBtnById.set(meta.id, btn);
+}
 
-    const isAR = mode === 'immersive-ar';
-    scene.background = isAR ? null : vrBgColor;
-    grid.visible = !isAR;
+btnLearnHud?.addEventListener('click', () => {
+  if (!activeModule) startModule('fretboard', 'learn');
+  else {
+    currentMode = 'learn';
+    activeModule.setMode('learn');
+    syncDesktopHud();
+  }
+});
+btnQuizHud?.addEventListener('click', () => {
+  if (!activeModule) startModule('fretboard', 'quiz');
+  else {
+    currentMode = 'quiz';
+    activeModule.setMode('quiz');
+    syncDesktopHud();
+  }
+});
+btnRepeatHud?.addEventListener('click', () => {
+  guitarSynth.unlock();
+  activeModule?.repeat();
+});
+btnHintHud?.addEventListener('click', () => {
+  guitarSynth.unlock();
+  activeModule?.hint();
+});
+btnMenuHud?.addEventListener('click', returnToMenu);
+btnArToggle?.addEventListener('click', () => {
+  guitarSynth.unlock();
+  xr.toggleARMode();
+});
 
-    session.addEventListener('end', () => {
-      currentSession = null;
-      scene.background = vrBgColor;
-      grid.visible = true;
-      statusEl.textContent = 'XR session ended.';
-    });
+const geminiInput = document.getElementById('gemini-input');
+const btnGeminiAsk = document.getElementById('btn-gemini-ask');
+const btnGeminiMic = document.getElementById('btn-gemini-mic');
 
-    await renderer.xr.setSession(session);
-    statusEl.textContent = `Running in ${isAR ? 'AR (Passthrough)' : 'VR'} mode.`;
-  } catch (err) {
-    statusEl.textContent = `Failed to start ${mode}: ${err.message}`;
+function submitDesktopGemini() {
+  const text = geminiInput?.value?.trim() || 'Can you show me a Gdim guitar chord?';
+  startModule('gemini', 'learn');
+  geminiModule.submitQuestion(text);
+}
+
+btnGeminiAsk?.addEventListener('click', submitDesktopGemini);
+geminiInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitDesktopGemini();
+  }
+});
+btnGeminiMic?.addEventListener('click', () => {
+  startModule('gemini', 'learn');
+  geminiModule.toggleVoice();
+});
+
+function syncDesktopHud() {
+  const p = getProgress();
+  const passed = getPassedCount();
+  for (const meta of MODULE_LIST) {
+    const btn = hudBtnById.get(meta.id);
+    if (!btn) continue;
+    const isPassed = p.passed[meta.id];
+    const isActive = activeModule?.id === meta.id;
+    btn.textContent = `${isPassed ? '✓ ' : ''}${meta.num}. ${meta.title}`;
+    btn.classList.toggle('active', isActive);
+    btn.classList.toggle('passed', isPassed && !isActive);
+  }
+  if (hudStats) hudStats.textContent = `Mastery: ${passed}/5`;
+  btnLearnHud?.classList.toggle('active', Boolean(activeModule) && currentMode === 'learn');
+  btnQuizHud?.classList.toggle('active', Boolean(activeModule) && currentMode === 'quiz');
+}
+
+onProgressChange(() => {
+  hud.refreshMenu();
+  syncDesktopHud();
+});
+
+// Initialize studio in Menu Mode (with interactive fretboard ready to pluck)
+returnToMenu();
+
+// ============================================================================
+// Unified Ray & Hand / Desktop Click Handling
+// ============================================================================
+function getInteractables() {
+  return [
+    ...hud.getClickTargets(),
+    ...fretboard.getClickTargets(),
+    ...harmonicRig.getClickTargets(),
+    ...studioRoom.getClickTargets(),
+  ];
+}
+
+function dispatchTrigger(obj) {
+  if (!obj) return;
+  guitarSynth.unlock();
+  if (typeof obj.userData?.onTrigger === 'function') {
+    obj.userData.onTrigger();
   }
 }
 
-async function checkXRSupport() {
-  if (!navigator.xr) {
-    statusEl.textContent = 'WebXR not available in this browser (open on Quest 3 over HTTPS).';
-    return;
+xr.setOnRayClick((hit) => {
+  dispatchTrigger(hit.object);
+});
+
+const mouseNdc = new THREE.Vector2();
+let pointerDownPos = { x: 0, y: 0 };
+
+xr.renderer.domElement.addEventListener('pointermove', (e) => {
+  if (xr.renderer.xr.isPresenting) return;
+  mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+});
+
+xr.renderer.domElement.addEventListener('pointerdown', (e) => {
+  guitarSynth.unlock();
+  pointerDownPos = { x: e.clientX, y: e.clientY };
+});
+
+xr.renderer.domElement.addEventListener('pointerup', (e) => {
+  if (xr.renderer.xr.isPresenting || e.button !== 0) return;
+  if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 8) return;
+  mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  const hit = xr.raycastMouse(mouseNdc, getInteractables());
+  if (hit) dispatchTrigger(hit.object);
+});
+
+// ============================================================================
+// Main Render Loop
+// ============================================================================
+const clock = new THREE.Clock();
+
+xr.renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
+  const activeCam = xr.renderer.xr.isPresenting ? xr.renderer.xr.getCamera() : xr.camera;
+  const interactables = getInteractables();
+
+  locomotion.update(dt, xr.getSession(), activeCam);
+
+  const { tipPositions, pinchEvents } = xr.update(interactables, activeCam);
+  if (xr.renderer.xr.isPresenting) {
+    fretboard.handlePinchHandles(pinchEvents);
+    fretboard.checkFingertipPoke(tipPositions);
+    const hoverObj = xr.controllers.find((c) => c.lastHit)?.lastHit?.object || null;
+    hud.setHoveredObject(hoverObj);
+    fretboard.setHoveredObject(hoverObj);
+    harmonicRig.setHoveredObject(hoverObj);
+  } else {
+    const hoverHit = xr.raycastMouse(mouseNdc, interactables);
+    const hoverObj = hoverHit ? hoverHit.object : null;
+    hud.setHoveredObject(hoverObj);
+    fretboard.setHoveredObject(hoverObj);
+    harmonicRig.setHoveredObject(hoverObj);
+    xr.renderer.domElement.style.cursor = hoverObj ? 'pointer' : '';
   }
-  const [vrOk, arOk] = await Promise.all([
-    navigator.xr.isSessionSupported('immersive-vr'),
-    navigator.xr.isSessionSupported('immersive-ar'),
-  ]);
-  btnVR.disabled = !vrOk;
-  btnAR.disabled = !arOk;
-  statusEl.textContent =
-    vrOk || arOk
-      ? `Ready — VR: ${vrOk ? 'yes' : 'no'}, AR: ${arOk ? 'yes' : 'no'}`
-      : 'No VR/AR headset detected (previewing in desktop mode).';
-}
 
-btnVR.addEventListener('click', () => startXR('immersive-vr'));
-btnAR.addEventListener('click', () => startXR('immersive-ar'));
-checkXRSupport();
+  fretboard.update(dt, elapsed);
+  studioRoom.update(elapsed);
 
-// --- Gemini Helper (calls local Vite /api/gemini -> Vertex AI) ---
-export async function askGemini(prompt, { model, systemInstruction } = {}) {
-  const endpoint = import.meta.env.VITE_GEMINI_API_URL || '/api/gemini';
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, model, systemInstruction }),
+  xr.renderer.render(xr.scene, xr.camera);
   });
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error('No Gemini backend connected (set VITE_GEMINI_API_URL to a Cloud Run endpoint for GitHub Pages, or run npm run dev locally).');
-  }
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data.text;
 }
 
-btnGemini.addEventListener('click', async () => {
-  btnGemini.disabled = true;
-  statusEl.textContent = 'Calling Gemini…';
-  try {
-    const reply = await askGemini('Give a fun 1-sentence idea for a Meta Quest 3 mini-game.');
-    statusEl.textContent = reply;
-  } catch (err) {
-    statusEl.textContent = `Gemini error: ${err.message}`;
-  } finally {
-    btnGemini.disabled = false;
-  }
-});
-
-// --- Resize & Render Loop ---
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
-
-renderer.setAnimationLoop((_, frame) => {
-  cube.rotation.x += 0.008;
-  cube.rotation.y += 0.012;
-  renderer.render(scene, camera);
-});
+boot().catch((err) => console.error('[Fretboard Theory Studio VR]', err));

@@ -2,58 +2,218 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Quest Experiment 3</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#1c1612" />
+    <title>Fretboard Theory Studio VR</title>
     <style>
-      * { box-sizing: border-box; margin: 0; padding: 0; }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
       body {
+        width: 100%;
+        height: 100%;
         overflow: hidden;
-        background: #0d1117;
-        color: #f0f6fc;
+        background: #1c1612;
+        color: #f5efe6;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        user-select: none;
+      }
+      canvas {
+        display: block;
       }
       #hud {
         position: fixed;
-        top: 16px;
-        left: 16px;
-        z-index: 10;
+        top: 14px;
+        left: 14px;
+        z-index: 20;
+        width: 365px;
+        max-width: calc(100vw - 28px);
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        max-width: 340px;
-        padding: 14px 16px;
-        border-radius: 12px;
-        background: rgba(13, 17, 23, 0.8);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        backdrop-filter: blur(8px);
+        gap: 9px;
+        padding: 13px 15px;
+        border-radius: 14px;
+        background: rgba(28, 22, 18, 0.88);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        backdrop-filter: blur(10px);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
       }
-      h1 { font-size: 16px; font-weight: 600; }
-      .row { display: flex; flex-wrap: wrap; gap: 8px; }
-      button {
-        padding: 8px 12px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
+      #hud.hidden {
+        display: none;
+      }
+      .hud-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      #hud h1 {
+        font-size: 15.5px;
+        font-weight: 800;
+        color: #fbbf24;
+        letter-spacing: 0.2px;
+      }
+      #hud-stats {
+        font-size: 11.5px;
+        font-weight: 700;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: rgba(245, 158, 11, 0.16);
+        border: 1px solid rgba(245, 158, 11, 0.4);
+        color: #fde68a;
+      }
+      #hud p {
+        font-size: 11.5px;
+        line-height: 1.4;
+        color: #d6ccc2;
+      }
+      .hud-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .hud-btn {
+        flex: 1 1 auto;
+        min-width: 72px;
+        padding: 6px 9px;
         border-radius: 8px;
-        background: #1f6feb;
-        color: #fff;
-        font-size: 13px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: #2b231d;
+        color: #f5efe6;
+        font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
+        transition: all 0.12s ease;
       }
-      button:disabled { opacity: 0.45; cursor: not-allowed; }
-      button.secondary { background: #21262d; }
-      #status { font-size: 12px; color: #8b949e; line-height: 1.4; }
+      .hud-btn:hover {
+        background: #3d322a;
+        border-color: rgba(251, 191, 36, 0.55);
+      }
+      .hud-btn.active {
+        background: #d97706;
+        border-color: #fbbf24;
+        color: #1c1612;
+        font-weight: 800;
+      }
+      .hud-btn.passed {
+        background: #14532d;
+        border-color: #4ade80;
+        color: #dcfce7;
+      }
+      .gemini-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      #gemini-input {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 9px;
+        border-radius: 8px;
+        border: 1px solid rgba(129, 140, 248, 0.45);
+        background: #141118;
+        color: #f8fafc;
+        font-size: 11.5px;
+      }
+      #gemini-input::placeholder {
+        color: #94a3b8;
+      }
+      .hud-btn.gemini {
+        flex: 0 0 auto;
+        min-width: 54px;
+        background: #312e81;
+        border-color: #818cf8;
+        color: #e0e7ff;
+      }
+      .hud-btn.ar-on {
+        background: #0284c7;
+        border-color: #7dd3fc;
+        color: #ffffff;
+        font-weight: 800;
+      }
+      #xr-launch-wrap {
+        position: fixed;
+        bottom: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 25;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      .xr-btn-row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .xr-launch-btn {
+        padding: 11px 20px;
+        border-radius: 999px;
+        border: 1px solid rgba(251, 191, 36, 0.7);
+        background: linear-gradient(135deg, #b45309, #d97706);
+        color: #fffbeb;
+        font-size: 13.5px;
+        font-weight: 800;
+        letter-spacing: 0.3px;
+        cursor: pointer;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      }
+      .xr-launch-btn.ar {
+        border-color: rgba(56, 189, 248, 0.75);
+        background: linear-gradient(135deg, #0369a1, #0284c7);
+      }
+      .xr-launch-btn:disabled {
+        opacity: 0.52;
+        cursor: default;
+        background: #332922;
+        border-color: rgba(255, 255, 255, 0.2);
+      }
+      #xr-status {
+        font-size: 11.5px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: rgba(28, 22, 18, 0.8);
+        color: #e7e5e4;
+      }
     </style>
-    <script type="module" crossorigin src="./assets/index-C8JDteod.js"></script>
+    <script type="module" crossorigin src="./assets/index-Dz3jBQm3.js"></script>
   </head>
   <body>
     <div id="hud">
-      <h1>Quest Experiment 3</h1>
-      <div class="row">
-        <button id="btn-vr" disabled>Enter VR</button>
-        <button id="btn-ar" disabled>Enter AR</button>
-        <button id="btn-gemini" class="secondary">Test Gemini</button>
+      <div class="hud-head">
+        <h1>Fretboard Theory Studio VR</h1>
+        <div id="hud-stats">Mastery: 0/5</div>
       </div>
-      <div id="status">Checking WebXR support…</div>
+      <p>
+        <strong>VR Hands:</strong> Laser-pinch boards &amp; blocks, or poke fretboard orbs directly.
+        <strong>Desktop:</strong> Click targets, WASD move, Right-drag look.
+      </p>
+      <div class="hud-row" id="hud-module-buttons"></div>
+      <div class="hud-row">
+        <button class="hud-btn" id="btn-mode-learn">📖 Learn</button>
+        <button class="hud-btn" id="btn-mode-quiz">🎯 Quiz</button>
+        <button class="hud-btn" id="btn-ar-toggle">👓 AR View</button>
+        <button class="hud-btn" id="btn-repeat-hud">🔊 Play</button>
+        <button class="hud-btn" id="btn-hint-hud">💡 Trick</button>
+        <button class="hud-btn" id="btn-menu-hud">↩ Menu</button>
+      </div>
+      <div class="gemini-row">
+        <input id="gemini-input" type="text" placeholder="Ask Gemini: e.g. Show me a Gdim chord" />
+        <button class="hud-btn gemini" id="btn-gemini-ask">✨ Ask</button>
+        <button class="hud-btn gemini" id="btn-gemini-mic" title="Voice Question">🎙</button>
+      </div>
     </div>
+
+    <div id="xr-launch-wrap">
+      <div class="xr-btn-row">
+        <button id="btn-enter-vr" class="xr-launch-btn" disabled>Checking WebXR…</button>
+        <button id="btn-enter-ar" class="xr-launch-btn ar" disabled>Enter AR (Play Guitar)</button>
+      </div>
+      <div id="xr-status">Desktop preview ready</div>
+    </div>
+
   </body>
 </html>
