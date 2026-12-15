@@ -21,10 +21,10 @@
         z-index: 10;
         display: flex;
         flex-direction: column;
-        gap: 12px;
-        width: 390px;
+        gap: 10px;
+        width: 392px;
         max-width: calc(100vw - 32px);
-        padding: 16px 18px;
+        padding: 15px 17px;
         border-radius: 12px;
         background: rgba(24, 17, 12, 0.90);
         border: 1px solid rgba(197, 146, 52, 0.5);
@@ -40,10 +40,10 @@
       }
       .instructions {
         font-size: 11.5px;
-        line-height: 1.45;
+        line-height: 1.42;
         color: #e2d8c9;
         background: rgba(38, 26, 18, 0.72);
-        padding: 9px 11px;
+        padding: 8px 10px;
         border-radius: 8px;
         border-left: 3px solid #c59234;
       }
@@ -51,14 +51,14 @@
       .mp-section {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 7px;
         background: rgba(30, 21, 14, 0.78);
-        padding: 10px;
+        padding: 9px 10px;
         border-radius: 10px;
         border: 1px solid rgba(120, 90, 60, 0.45);
       }
       .mp-title {
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 800;
         text-transform: uppercase;
         letter-spacing: 0.5px;
@@ -162,17 +162,23 @@
       #crosshair::before { top: 11px; left: 0; width: 24px; height: 2px; }
       #crosshair::after { top: 0; left: 11px; width: 2px; height: 24px; }
     </style>
-    <script type="module" crossorigin src="./assets/index-DARPFTCQ.js"></script>
+    <script type="module" crossorigin src="./assets/index-B9oXCO--.js"></script>
   </head>
   <body>
     <div id="crosshair"></div>
     <div id="hud">
       <div class="hud-title">Timberline Shooting Gallery</div>
       <div class="instructions">
-        • <b>Half-AR / Half-VR Wood Booth:</b> Lantern-lit wooden hall with pop-up &amp; track-gliding painted wood cutouts!<br />
-        • <b>Woodland Hunt (60s):</b> Shatter Bucks in Head/Heart (+150, +50 far), Body shots splinter chunks (3 hits +100). Squirrels &amp; Rabbits +50. <b>Avoid Does (-150)!</b><br />
-        • <b>Unpredictable Grizzly Attack:</b> Aim straight for the Head or Heart before the charging bear reaches the bar!<br />
-        • <b>Controls:</b> Left or Right Quest controller — pull Trigger or Grip to hold/swap &amp; fire your blued-steel gallery pistol.
+        • <b>Forest Hall:</b> Whitetail Bucks (+150/+200), Does (-150), Rabbits &amp; Squirrels (+50), <b>Grizzly Attack</b>!<br />
+        • <b>Snowy Mountains:</b> Male Ibexes (+150/+200), Female Ibexes (-150), Hawks &amp; Marmots (+50), <b>Yeti Attack</b>!<br />
+        • <b>Controls:</b> Left or Right Quest hand — pull Trigger or Grip to swap hands &amp; fire your vintage gallery pistol.
+      </div>
+      <div class="mp-section">
+        <div class="mp-title">Starting Wooden Hall</div>
+        <div class="mp-mode-row">
+          <button id="btn-biome-forest" class="mode-btn active">Temperate Forest</button>
+          <button id="btn-biome-mountain" class="mode-btn">Snowy Mountains</button>
+        </div>
       </div>
       <div class="mp-section">
         <div class="mp-title">Multiplayer Setup (1–3 Meta Quests)</div>

@@ -21,6 +21,8 @@ export const STAGE_BOUNDS = {
 };
 
 export const TRACK_LANES = [-4.8, -8.2, -12.0, -16.0];
+export const HAWK_WIRE_LANES = [-8.5, -12.5];
+export const HAWK_WIRE_Y = 3.35;
 export const BEAR_LANES_X = [-3.8, 0.0, 3.8];
 
 export function getStageFloorY(z) {
@@ -94,13 +96,26 @@ export class WoodenStage {
     // Warm indoor lantern-lit depth haze
     this.scene.fog = new THREE.FogExp2(0x1a130d, 0.015);
 
-    this.sceneryMeshes = [];
-    this.popupSpots = [];
+    this.currentBiome = 'temperate';
+    this.temperatePropsGroup = new THREE.Group();
+    this.mountainPropsGroup = new THREE.Group();
+    this.hawkWireGroup = new THREE.Group();
+    this.mountainPropsGroup.visible = false;
+    this.hawkWireGroup.visible = false;
+    this.group.add(this.temperatePropsGroup, this.mountainPropsGroup, this.hawkWireGroup);
+
+    this.shellMeshes = [];
+    this.temperateScenery = [];
+    this.mountainScenery = [];
+    this.temperatePopupSpots = [];
+    this.mountainPopupSpots = [];
 
     this._buildHallShell();
     this._buildTrussesAndLanterns();
     this._buildIronTracks();
+    this._buildOverheadHawkWires();
     this._buildWoodenSceneryCutouts();
+    this.setBiome('temperate');
   }
 
   _buildHallShell() {
@@ -108,37 +123,37 @@ export class WoodenStage {
     const hallW = maxX - minX;
     const hallD = frontZ - backZ;
 
-    // 1. Back Painted Wooden Forest Mural Wall (at z = -19.5)
+    // 1. Back Painted Wooden Forest/Mountain Mural Wall (at z = -19.5)
     const backTex = getTexture('wood_backdrop_forest');
-    const backMat = new THREE.MeshLambertMaterial({
+    this.backMat = new THREE.MeshLambertMaterial({
       color: 0xe6ddd0,
       map: backTex || null,
     });
-    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(hallW, height), backMat);
+    const backWall = new THREE.Mesh(new THREE.PlaneGeometry(hallW, height), this.backMat);
     backWall.position.set(0, height * 0.5, backZ);
     backWall.receiveShadow = true;
     this.group.add(backWall);
-    this.sceneryMeshes.push(backWall);
+    this.shellMeshes.push(backWall);
 
     // 2. Left & Right Painted Wooden Side Walls (x = +-8.0)
     const sideTex = getTexture('wood_side_wall');
-    const sideMat = new THREE.MeshLambertMaterial({
+    this.sideMat = new THREE.MeshLambertMaterial({
       color: 0xd9cfc1,
       map: sideTex || null,
     });
-    const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(hallD, height), sideMat);
+    const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(hallD, height), this.sideMat);
     leftWall.rotation.y = Math.PI / 2;
     leftWall.position.set(minX, height * 0.5, (frontZ + backZ) * 0.5);
     leftWall.receiveShadow = true;
     this.group.add(leftWall);
-    this.sceneryMeshes.push(leftWall);
+    this.shellMeshes.push(leftWall);
 
-    const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(hallD, height), sideMat);
+    const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(hallD, height), this.sideMat);
     rightWall.rotation.y = -Math.PI / 2;
     rightWall.position.set(maxX, height * 0.5, (frontZ + backZ) * 0.5);
     rightWall.receiveShadow = true;
     this.group.add(rightWall);
-    this.sceneryMeshes.push(rightWall);
+    this.shellMeshes.push(rightWall);
 
     // 3. Raked Wooden Plank Stage Floor (0.05m front -> 0.42m back)
     const floorGeom = new THREE.PlaneGeometry(hallW, hallD, 16, 18);
@@ -152,15 +167,15 @@ export class WoodenStage {
     floorGeom.computeVertexNormals();
 
     const floorTex = getTexture('wood_stage_floor');
-    const floorMat = new THREE.MeshLambertMaterial({
+    this.floorMat = new THREE.MeshLambertMaterial({
       color: 0xdfcfb9,
       map: floorTex || null,
     });
-    const floorMesh = new THREE.Mesh(floorGeom, floorMat);
+    const floorMesh = new THREE.Mesh(floorGeom, this.floorMat);
     floorMesh.position.set(0, 0, centerZ);
     floorMesh.receiveShadow = true;
     this.group.add(floorMesh);
-    this.sceneryMeshes.push(floorMesh);
+    this.shellMeshes.push(floorMesh);
 
     // 4. Dark Timber Plank Ceiling
     const ceilMat = new THREE.MeshLambertMaterial({ color: 0x1e1610 });
@@ -269,8 +284,19 @@ export class WoodenStage {
     this.group.add(fwdRails);
   }
 
+  _buildOverheadHawkWires() {
+    const cableMat = new THREE.MeshPhongMaterial({ color: 0x2a2d32, shininess: 65 });
+    const wireGeom = new THREE.CylinderGeometry(0.008, 0.008, 15.8, 6);
+    wireGeom.rotateZ(Math.PI / 2);
+    HAWK_WIRE_LANES.forEach((wz) => {
+      const wire = new THREE.Mesh(wireGeom, cableMat);
+      wire.position.set(0, HAWK_WIRE_Y, wz);
+      this.hawkWireGroup.add(wire);
+    });
+  }
+
   _buildWoodenSceneryCutouts() {
-    // 1. Tall Wooden Pine Cutouts framing both left & right sides at all 4 track entrances + deep corners
+    // --- TEMPERATE FOREST SCENERY ---
     const pineParts = extractParts(getModel('scenery_pine'), [2.4, 4.2, 0.04], 0x264428);
     const pinePlacements = [
       { x: -6.4, z: -3.9, s: 0.96, ry: 0.18 },
@@ -283,22 +309,13 @@ export class WoodenStage {
       { x: 6.0, z: -15.1, s: 1.12, ry: -0.10 },
       { x: -4.2, z: -18.5, s: 1.15, ry: 0.05 },
       { x: 4.2, z: -18.5, s: 1.15, ry: -0.05 },
-    ].map((p) => ({
-      x: p.x,
-      y: getStageFloorY(p.z),
-      z: p.z,
-      ry: p.ry,
-      sx: p.s,
-      sy: p.s,
-      sz: 1,
-    }));
+    ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
 
     buildInstancedProp(pineParts, pinePlacements).forEach((inst) => {
-      this.group.add(inst);
-      this.sceneryMeshes.push(inst);
+      this.temperatePropsGroup.add(inst);
+      this.temperateScenery.push(inst);
     });
 
-    // 2. Wooden Stump + Bush Cutouts providing pop-up cover across near & mid lanes
     const stumpParts = extractParts(getModel('scenery_stump_bush'), [1.7, 1.0, 0.03], 0x4b3824);
     const stumpConfigs = [
       { x: -2.9, z: -4.4, s: 0.95 },
@@ -308,23 +325,14 @@ export class WoodenStage {
       { x: -4.8, z: -15.5, s: 1.05 },
     ];
     const stumpPlacements = stumpConfigs.map((c) => {
-      this.popupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.95 * c.s, size: 'any' });
-      return {
-        x: c.x,
-        y: getStageFloorY(c.z),
-        z: c.z,
-        ry: 0,
-        sx: c.s,
-        sy: c.s,
-        sz: 1,
-      };
+      this.temperatePopupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.95 * c.s });
+      return { x: c.x, y: getStageFloorY(c.z), z: c.z, ry: 0, sx: c.s, sy: c.s, sz: 1 };
     });
     buildInstancedProp(stumpParts, stumpPlacements).forEach((inst) => {
-      this.group.add(inst);
-      this.sceneryMeshes.push(inst);
+      this.temperatePropsGroup.add(inst);
+      this.temperateScenery.push(inst);
     });
 
-    // 3. Wooden Fallen Log + Boulder Cutouts providing additional pop-up cover
     const logParts = extractParts(getModel('scenery_log_rock'), [1.85, 0.85, 0.03], 0x5c4632);
     const logConfigs = [
       { x: 0.0, z: -4.4, s: 0.95 },
@@ -334,25 +342,86 @@ export class WoodenStage {
       { x: 4.5, z: -15.5, s: 1.08 },
     ];
     const logPlacements = logConfigs.map((c) => {
-      this.popupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.82 * c.s, size: 'any' });
-      return {
-        x: c.x,
-        y: getStageFloorY(c.z),
-        z: c.z,
-        ry: 0,
-        sx: c.s,
-        sy: c.s,
-        sz: 1,
-      };
+      this.temperatePopupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.82 * c.s });
+      return { x: c.x, y: getStageFloorY(c.z), z: c.z, ry: 0, sx: c.s, sy: c.s, sz: 1 };
     });
     buildInstancedProp(logParts, logPlacements).forEach((inst) => {
-      this.group.add(inst);
-      this.sceneryMeshes.push(inst);
+      this.temperatePropsGroup.add(inst);
+      this.temperateScenery.push(inst);
+    });
+
+    // --- SNOWY HIGH MOUNTAINS SCENERY (Sparse frosted pines + craggy snow boulders) ---
+    const snowPineParts = extractParts(getModel('scenery_snow_pine'), [2.4, 4.2, 0.04], 0x3b4d44);
+    const snowPinePlacements = [
+      { x: -6.4, z: -4.0, s: 0.94, ry: 0.16 },
+      { x: 6.4, z: -4.0, s: 0.94, ry: -0.16 },
+      { x: -6.2, z: -9.8, s: 1.02, ry: 0.14 },
+      { x: 6.2, z: -9.8, s: 1.02, ry: -0.14 },
+      { x: -6.0, z: -15.4, s: 1.10, ry: 0.10 },
+      { x: 6.0, z: -15.4, s: 1.10, ry: -0.10 },
+      { x: -4.4, z: -18.5, s: 1.14, ry: 0.06 },
+      { x: 4.4, z: -18.5, s: 1.14, ry: -0.06 },
+    ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
+
+    buildInstancedProp(snowPineParts, snowPinePlacements).forEach((inst) => {
+      this.mountainPropsGroup.add(inst);
+      this.mountainScenery.push(inst);
+    });
+
+    const boulderParts = extractParts(getModel('scenery_snow_boulder'), [1.9, 1.0, 0.032], 0x6b7280);
+    const boulderConfigs = [
+      { x: -2.9, z: -4.4, s: 0.92 },
+      { x: 0.1, z: -4.4, s: 0.88 },
+      { x: 3.0, z: -4.4, s: 0.95 },
+      { x: -3.3, z: -7.8, s: 1.02 },
+      { x: 3.2, z: -7.8, s: 1.0 },
+      { x: -0.2, z: -11.5, s: 1.08 },
+      { x: -3.6, z: -15.4, s: 1.06 },
+      { x: 3.7, z: -15.4, s: 1.06 },
+    ];
+    const boulderPlacements = boulderConfigs.map((c) => {
+      this.mountainPopupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.92 * c.s });
+      return { x: c.x, y: getStageFloorY(c.z), z: c.z, ry: 0, sx: c.s, sy: c.s, sz: 1 };
+    });
+    buildInstancedProp(boulderParts, boulderPlacements).forEach((inst) => {
+      this.mountainPropsGroup.add(inst);
+      this.mountainScenery.push(inst);
     });
   }
 
+  setBiome(biome = 'temperate') {
+    this.currentBiome = biome === 'mountain' ? 'mountain' : 'temperate';
+    const isMtn = this.currentBiome === 'mountain';
+
+    this.backMat.map = getTexture(isMtn ? 'wood_backdrop_mountain' : 'wood_backdrop_forest') || null;
+    this.backMat.color.setHex(isMtn ? 0xedf2f7 : 0xe6ddd0);
+    this.backMat.needsUpdate = true;
+
+    this.sideMat.map = getTexture(isMtn ? 'wood_side_wall_mountain' : 'wood_side_wall') || null;
+    this.sideMat.color.setHex(isMtn ? 0xe2e8f0 : 0xd9cfc1);
+    this.sideMat.needsUpdate = true;
+
+    this.floorMat.map = getTexture(isMtn ? 'wood_stage_floor_mountain' : 'wood_stage_floor') || null;
+    this.floorMat.color.setHex(isMtn ? 0xe5ecf2 : 0xdfcfb9);
+    this.floorMat.needsUpdate = true;
+
+    this.temperatePropsGroup.visible = !isMtn;
+    this.mountainPropsGroup.visible = isMtn;
+    this.hawkWireGroup.visible = isMtn;
+
+    this.scene.fog = isMtn
+      ? new THREE.FogExp2(0x1b242f, 0.014)
+      : new THREE.FogExp2(0x1a130d, 0.015);
+  }
+
   getSceneryMeshes() {
-    return this.sceneryMeshes;
+    if (!this._cachedTemperateScenery) {
+      this._cachedTemperateScenery = [...this.shellMeshes, ...this.temperateScenery];
+      this._cachedMountainScenery = [...this.shellMeshes, ...this.mountainScenery];
+    }
+    return this.currentBiome === 'mountain'
+      ? this._cachedMountainScenery
+      : this._cachedTemperateScenery;
   }
 
   getTrackLanes() {
@@ -360,7 +429,7 @@ export class WoodenStage {
   }
 
   getPopupSpots() {
-    return this.popupSpots;
+    return this.currentBiome === 'mountain' ? this.mountainPopupSpots : this.temperatePopupSpots;
   }
 
   setARMode() {

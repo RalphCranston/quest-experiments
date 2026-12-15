@@ -18,12 +18,23 @@ const GLB_NAMES = [
   'scenery_pine',
   'scenery_stump_bush',
   'scenery_log_rock',
+  'cutout_ibex_male',
+  'cutout_ibex_female',
+  'cutout_hawk',
+  'cutout_marmot',
+  'cutout_yeti_charge',
+  'cutout_yeti_maul',
+  'scenery_snow_pine',
+  'scenery_snow_boulder',
 ];
 
 const TEXTURE_DEFS = [
   { name: 'wood_backdrop_forest', url: './textures/wood_backdrop_forest.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
   { name: 'wood_side_wall', url: './textures/wood_side_wall.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
   { name: 'wood_stage_floor', url: './textures/wood_stage_floor.jpg', repeatU: 5, repeatV: 6, srgb: true, flipY: true },
+  { name: 'wood_backdrop_mountain', url: './textures/wood_backdrop_mountain.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_side_wall_mountain', url: './textures/wood_side_wall_mountain.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_stage_floor_mountain', url: './textures/wood_stage_floor_mountain.jpg', repeatU: 5, repeatV: 6, srgb: true, flipY: true },
   { name: 'wood_plywood_raw', url: './textures/wood_plywood_raw.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_buck', url: './textures/cutout_buck.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_doe', url: './textures/cutout_doe.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
@@ -34,6 +45,14 @@ const TEXTURE_DEFS = [
   { name: 'scenery_pine', url: './textures/scenery_pine.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'scenery_stump_bush', url: './textures/scenery_stump_bush.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'scenery_log_rock', url: './textures/scenery_log_rock.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_ibex_male', url: './textures/cutout_ibex_male.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_ibex_female', url: './textures/cutout_ibex_female.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_hawk', url: './textures/cutout_hawk.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_marmot', url: './textures/cutout_marmot.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_yeti_charge', url: './textures/cutout_yeti_charge.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_yeti_maul', url: './textures/cutout_yeti_maul.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_snow_pine', url: './textures/scenery_snow_pine.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_snow_boulder', url: './textures/scenery_snow_boulder.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
 ];
 
 function convertMaterials(name, root, loadedTextures) {
@@ -147,7 +166,7 @@ function convertMaterials(name, root, loadedTextures) {
 }
 
 /**
- * Load all 13 GLB models and 13 textures.
+ * Load all 21 GLB models and 24 textures.
  * Resolves immediately in headless Node environments.
  */
 export async function loadAllAssets() {

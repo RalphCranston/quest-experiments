@@ -6,14 +6,24 @@ import { WoodenStage, TRACK_LANES } from './woodenStage.js';
 import { WoodenCounter } from './woodenCounter.js';
 import { Scoreboard } from './scoreboard.js';
 import { VintagePistol } from './pistol.js';
-import { WoodenDeer, WoodenSquirrel, WoodenRabbit } from './woodenTargets.js';
-import { WoodenBear, BearMaulScare } from './woodenBear.js';
+import {
+  WoodenDeer,
+  WoodenSquirrel,
+  WoodenRabbit,
+  WoodenIbex,
+  WoodenMarmot,
+  WoodenHawk,
+} from './woodenTargets.js';
+import { WoodenBear, WoodenYeti, BearMaulScare } from './woodenBear.js';
 import { NetworkManager, PLAYER_CONFIGS } from './network.js';
 
 const statusEl = document.getElementById('status');
 const btnVR = document.getElementById('btn-vr');
 const btnAR = document.getElementById('btn-ar');
 const crosshairEl = document.getElementById('crosshair');
+
+const btnBiomeForest = document.getElementById('btn-biome-forest');
+const btnBiomeMountain = document.getElementById('btn-biome-mountain');
 
 const btnSolo = document.getElementById('btn-solo');
 const btnHost = document.getElementById('btn-host');
@@ -153,12 +163,16 @@ function updatePlayerRigLane(playerId) {
   });
 }
 
-// --- Game State ---
-// 'IDLE' | 'ROUND_1' | 'BOSS_1' | 'MAUL_SCARE' | 'BONUS_1' | 'MATCH_COMPLETE' | 'GAME_OVER'
+// --- Game State & Multi-Biome Progression ---
+// States: 'IDLE' | 'ROUND_1' | 'BOSS_1' | 'BONUS_1' | 'BETWEEN_ROUNDS' |
+//         'ROUND_2' | 'BOSS_2' | 'BONUS_2' | 'MAUL_SCARE' | 'MATCH_COMPLETE' | 'GAME_OVER'
 let gameState = 'IDLE';
+let selectedStartBiome = 'temperate';
+let currentBiome = 'temperate';
+let activeBossKind = 'bear';
 let roundTimer = 60.0;
 let lastTickSecond = -1;
-let pendingBonusTimeout = null;
+let pendingTransitionTimeout = null;
 
 const targets = [];
 let activeBoss = null;
@@ -169,6 +183,22 @@ let scoreboard = null;
 let pistol = null;
 let particles = null;
 let bearMaulScare = null;
+
+function applyBiomePresentation(biome) {
+  currentBiome = biome === 'mountain' ? 'mountain' : 'temperate';
+  const isMtn = currentBiome === 'mountain';
+
+  if (stage) stage.setBiome(currentBiome);
+  sound.setBiomeAmbience(currentBiome);
+
+  // Subtle lighting shift between warm timber forest and crisp moonlit alpine hall
+  hemiLight.color.setHex(isMtn ? 0xe0f2fe : 0xffe6bd);
+  hemiLight.groundColor.setHex(isMtn ? 0x1e293b : 0x2a1d14);
+  keyLight.color.setHex(isMtn ? 0xf8fafc : 0xffcf87);
+  warmFillNear.color.setHex(isMtn ? 0xfdba74 : 0xffb454);
+  warmFillFar.color.setHex(isMtn ? 0x93c5fd : 0xffb454);
+  scene.background.setHex(isMtn ? 0x141b24 : 0x140e09);
+}
 
 function pickPopupPosition(forCritter = false) {
   const spots = stage ? stage.getPopupSpots() : [];
@@ -182,62 +212,92 @@ function pickPopupPosition(forCritter = false) {
   };
 }
 
-function spawnDeer(isBuck = Math.random() < 0.65) {
+function spawnPrimaryAnimal(isMale = Math.random() < 0.65) {
+  const isMtn = currentBiome === 'mountain';
   const isPopup = Math.random() < 0.35;
+  const AnimalClass = isMtn ? WoodenIbex : WoodenDeer;
+  const opts = isMtn ? { isMale } : { isBuck: isMale };
+
+  let target;
   if (isPopup) {
     const spot = pickPopupPosition(false);
-    const deer = new WoodenDeer({
-      isBuck,
+    target = new AnimalClass({
+      ...opts,
       mode: 'popup',
       position: new THREE.Vector3(spot.x, 0, spot.z),
       popupDuration: 3.6 + Math.random() * 1.4,
     });
-    deer.networkId = nextEntityId++;
-    scene.add(deer.group);
-    targets.push(deer);
-    return deer;
-  }
-
-  const dirX = Math.random() < 0.5 ? 1 : -1;
-  const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
-  const spawnX = dirX > 0 ? -7.25 : 7.25;
-
-  const deer = new WoodenDeer({
-    isBuck,
-    mode: 'track',
-    position: new THREE.Vector3(spawnX, 0, laneZ),
-    dirX,
-  });
-  deer.networkId = nextEntityId++;
-  scene.add(deer.group);
-  targets.push(deer);
-  return deer;
-}
-
-function spawnCritter(forceKind = null, preferPopup = false) {
-  const isSquirrel = forceKind ? forceKind === 'squirrel' : Math.random() < 0.5;
-  const CritterClass = isSquirrel ? WoodenSquirrel : WoodenRabbit;
-  const isPopup = preferPopup || Math.random() < 0.45;
-
-  let critter;
-  if (isPopup) {
-    const spot = pickPopupPosition(true);
-    critter = new CritterClass({
-      mode: 'popup',
-      position: new THREE.Vector3(spot.x, 0, spot.z),
-      popupDuration: 2.4 + Math.random() * 1.2,
-      yOffset: spot.yOffset,
-    });
   } else {
     const dirX = Math.random() < 0.5 ? 1 : -1;
-    // Near & mid lanes for crisp ground critter sightlines
-    const lanePool = [TRACK_LANES[0], TRACK_LANES[1], TRACK_LANES[2]];
-    const laneZ = lanePool[Math.floor(Math.random() * lanePool.length)];
-    critter = new CritterClass({
+    const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+    target = new AnimalClass({
+      ...opts,
       mode: 'track',
       position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
       dirX,
     });
+  }
+
+  target.networkId = nextEntityId++;
+  scene.add(target.group);
+  targets.push(target);
+  return target;
+}
+
+function spawnCritter(forceKind = null, preferPopup = false) {
+  const isMtn = currentBiome === 'mountain';
+  let chosenKind = forceKind;
+  if (!chosenKind) {
+    if (isMtn) chosenKind = Math.random() < 0.5 ? 'hawk' : 'marmot';
+    else chosenKind = Math.random() < 0.5 ? 'squirrel' : 'rabbit';
+  }
+
+  let critter;
+  if (chosenKind === 'hawk') {
+    const dirX = Math.random() < 0.5 ? 1 : -1;
+    critter = new WoodenHawk({
+      mode: 'wire',
+      dirX,
+    });
+  } else if (chosenKind === 'marmot') {
+    const isPopup = preferPopup || Math.random() < 0.65;
+    if (isPopup) {
+      const spot = pickPopupPosition(true);
+      critter = new WoodenMarmot({
+        mode: 'popup',
+        position: new THREE.Vector3(spot.x, 0, spot.z),
+        popupDuration: 2.5 + Math.random() * 1.2,
+        yOffset: spot.yOffset,
+      });
+    } else {
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const laneZ = TRACK_LANES[Math.floor(Math.random() * 3)];
+      critter = new WoodenMarmot({
+        mode: 'track',
+        position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
+        dirX,
+      });
+    }
+  } else {
+    const CritterClass = chosenKind === 'squirrel' ? WoodenSquirrel : WoodenRabbit;
+    const isPopup = preferPopup || Math.random() < 0.45;
+    if (isPopup) {
+      const spot = pickPopupPosition(true);
+      critter = new CritterClass({
+        mode: 'popup',
+        position: new THREE.Vector3(spot.x, 0, spot.z),
+        popupDuration: 2.4 + Math.random() * 1.2,
+        yOffset: spot.yOffset,
+      });
+    } else {
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const laneZ = TRACK_LANES[Math.floor(Math.random() * 3)];
+      critter = new CritterClass({
+        mode: 'track',
+        position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
+        dirX,
+      });
+    }
   }
 
   critter.networkId = nextEntityId++;
@@ -247,9 +307,9 @@ function spawnCritter(forceKind = null, preferPopup = false) {
 }
 
 function clearAllTargets() {
-  if (pendingBonusTimeout !== null) {
-    clearTimeout(pendingBonusTimeout);
-    pendingBonusTimeout = null;
+  if (pendingTransitionTimeout !== null) {
+    clearTimeout(pendingTransitionTimeout);
+    pendingTransitionTimeout = null;
   }
   for (let i = targets.length - 1; i >= 0; i--) {
     targets[i].destroy(scene);
@@ -259,17 +319,57 @@ function clearAllTargets() {
   activeBoss = null;
 }
 
+function populateIdlePreview() {
+  clearAllTargets();
+  spawnPrimaryAnimal(true);
+  spawnPrimaryAnimal(false);
+  if (currentBiome === 'mountain') {
+    spawnCritter('hawk');
+    spawnCritter('marmot', true);
+  } else {
+    spawnCritter('rabbit', true);
+    spawnCritter('squirrel', false);
+  }
+}
+
+function selectStartBiome(biome) {
+  selectedStartBiome = biome === 'mountain' ? 'mountain' : 'temperate';
+  if (btnBiomeForest) btnBiomeForest.classList.toggle('active', selectedStartBiome === 'temperate');
+  if (btnBiomeMountain) btnBiomeMountain.classList.toggle('active', selectedStartBiome === 'mountain');
+
+  if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE' || gameState === 'GAME_OVER') {
+    applyBiomePresentation(selectedStartBiome);
+    if (network.isHost) {
+      populateIdlePreview();
+      if (scoreboard) {
+        const hdr = selectedStartBiome === 'mountain' ? 'SNOWY MOUNTAINS HALL' : 'TEMPERATE FOREST HALL';
+        scoreboard.setData({
+          round: hdr,
+          statusText: 'SHOOT WOODEN BULLSEYE TO START!',
+          statusColor: '#f5d08a',
+        });
+      }
+    }
+  }
+}
+
 // --- Match Progression ---
 function startMatch() {
   if (!network.isHost) return;
   if (bearMaulScare) bearMaulScare.reset();
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
-  startHuntingRound();
+
+  if (selectedStartBiome === 'mountain') {
+    startMountainRound();
+  } else {
+    startForestRound();
+  }
 }
 
-function startHuntingRound() {
+function startForestRound() {
   if (!network.isHost) return;
+  applyBiomePresentation('temperate');
   gameState = 'ROUND_1';
   roundTimer = 60.0;
   lastTickSecond = -1;
@@ -289,15 +389,16 @@ function startHuntingRound() {
     statusColor: '#f5d08a',
   });
 
-  spawnDeer(true);
-  spawnDeer(false);
-  spawnDeer(true);
+  spawnPrimaryAnimal(true);
+  spawnPrimaryAnimal(false);
+  spawnPrimaryAnimal(true);
   spawnCritter('rabbit', true);
   spawnCritter('squirrel', false);
 
   network.broadcast({
     type: 'state',
     gameState,
+    biome: currentBiome,
     roundTimer,
     scores: playerScores,
     pops: playerPops,
@@ -307,26 +408,73 @@ function startHuntingRound() {
   });
 }
 
-function startBossAttack() {
+function startMountainRound() {
   if (!network.isHost) return;
-  gameState = 'BOSS_1';
+  applyBiomePresentation('mountain');
+  gameState = 'ROUND_2';
+  roundTimer = 60.0;
+  lastTickSecond = -1;
+  clearAllTargets();
+
+  sound.playRoundStart();
+  scoreboard.setTargetVisible(false);
+  const statusText = 'MALE IBEX +150 (+50 FAR) • HAWKS/MARMOTS +50 • FEMALES -150!';
+  scoreboard.setData({
+    round: 'SNOWY MOUNTAINS',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: roundTimer,
+    statusText,
+    statusColor: '#7dd3fc',
+  });
+
+  spawnPrimaryAnimal(true);
+  spawnPrimaryAnimal(false);
+  spawnPrimaryAnimal(true);
+  spawnCritter('hawk');
+  spawnCritter('marmot', true);
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    biome: currentBiome,
+    roundTimer,
+    scores: playerScores,
+    pops: playerPops,
+    statusText,
+    statusColor: '#7dd3fc',
+    roundHeader: 'SNOWY MOUNTAINS',
+  });
+}
+
+function startBossAttack(bossKind = 'bear') {
+  if (!network.isHost) return;
+  activeBossKind = bossKind === 'yeti' ? 'yeti' : 'bear';
+  gameState = activeBossKind === 'yeti' ? 'BOSS_2' : 'BOSS_1';
   roundTimer = 0;
   clearAllTargets();
 
-  sound.playBearRoar();
+  sound.playBossRoar(activeBossKind);
   sound.playTrackRumble();
 
-  activeBoss = new WoodenBear({
-    playerCount: network.activePlayers.length,
-  });
+  activeBoss =
+    activeBossKind === 'yeti'
+      ? new WoodenYeti({ playerCount: network.activePlayers.length })
+      : new WoodenBear({ playerCount: network.activePlayers.length });
   activeBoss.networkId = nextEntityId++;
   scene.add(activeBoss.group);
   targets.push(activeBoss);
 
   scoreboard.setTargetVisible(false);
-  const statusText = 'GRIZZLY ATTACK! SHOOT HEAD OR HEART BEFORE IT REACHES YOU!';
+  const hdr = activeBossKind === 'yeti' ? 'YETI ATTACK!' : 'GRIZZLY ATTACK!';
+  const statusText =
+    activeBossKind === 'yeti'
+      ? 'YETI ATTACK! SHOOT HEAD OR HEART BEFORE IT REACHES YOU!'
+      : 'GRIZZLY ATTACK! SHOOT HEAD OR HEART BEFORE IT REACHES YOU!';
   scoreboard.setData({
-    round: 'GRIZZLY ATTACK!',
+    round: hdr,
     scores: playerScores,
     allPops: playerPops,
     score: playerScores[network.playerId] || 0,
@@ -339,25 +487,29 @@ function startBossAttack() {
   network.broadcast({
     type: 'state',
     gameState,
+    biome: currentBiome,
     roundTimer: 0,
     scores: playerScores,
     pops: playerPops,
     statusText,
     statusColor: '#ef4444',
-    roundHeader: 'GRIZZLY ATTACK!',
+    roundHeader: hdr,
   });
 }
 
-function startBonusRound() {
+function startBonusRound(bonusNumber = 1) {
   if (!network.isHost) return;
-  gameState = 'BONUS_1';
+  gameState = bonusNumber === 2 ? 'BONUS_2' : 'BONUS_1';
   roundTimer = 20.0;
   lastTickSecond = -1;
   clearAllTargets();
 
   sound.playRoundStart();
   scoreboard.setTargetVisible(false);
-  const statusText = 'BONUS FRENZY: POP-UP RABBITS & SQUIRRELS (+50)!';
+  const isMtn = bonusNumber === 2;
+  const statusText = isMtn
+    ? 'ALPINE BONUS: SOARING HAWKS & POP-UP MARMOTS (+50)!'
+    : 'BONUS FRENZY: POP-UP RABBITS & SQUIRRELS (+50)!';
   scoreboard.setData({
     round: 'BONUS FRENZY',
     scores: playerScores,
@@ -370,18 +522,53 @@ function startBonusRound() {
   });
 
   for (let i = 0; i < 6; i++) {
-    spawnCritter(i % 2 === 0 ? 'rabbit' : 'squirrel', i % 2 === 0);
+    if (isMtn) spawnCritter(i % 2 === 0 ? 'hawk' : 'marmot', true);
+    else spawnCritter(i % 2 === 0 ? 'rabbit' : 'squirrel', i % 2 === 0);
   }
 
   network.broadcast({
     type: 'state',
     gameState,
+    biome: currentBiome,
     roundTimer,
     scores: playerScores,
     pops: playerPops,
     statusText,
     statusColor: '#38bdf8',
     roundHeader: 'BONUS FRENZY',
+  });
+}
+
+function enterBetweenRounds() {
+  if (!network.isHost) return;
+  gameState = 'BETWEEN_ROUNDS';
+  roundTimer = 0;
+  clearAllTargets();
+
+  sound.playRoundComplete();
+  scoreboard.setTargetVisible(true, 'MOUNTAINS', 1.5);
+  const statusText = 'FOREST CLEARED! SHOOT WOODEN PADDLE FOR SNOWY MOUNTAINS!';
+  scoreboard.setData({
+    round: 'STAGE 1 CLEAR',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: 0,
+    statusText,
+    statusColor: '#7dd3fc',
+  });
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    biome: currentBiome,
+    roundTimer: 0,
+    scores: playerScores,
+    pops: playerPops,
+    statusText,
+    statusColor: '#7dd3fc',
+    roundHeader: 'STAGE 1 CLEAR',
   });
 }
 
@@ -424,6 +611,7 @@ function finishMatch() {
   network.broadcast({
     type: 'state',
     gameState,
+    biome: currentBiome,
     roundTimer: 0,
     scores: playerScores,
     pops: playerPops,
@@ -432,28 +620,26 @@ function finishMatch() {
     roundHeader: 'MATCH COMPLETE',
   });
 
-  spawnDeer(true);
-  spawnDeer(false);
-  spawnCritter('rabbit', true);
-  spawnCritter('squirrel', false);
+  populateIdlePreview();
 }
 
-function triggerBearMaulScare() {
+function triggerBossMaulScare() {
   gameState = 'MAUL_SCARE';
   clearAllTargets();
   if (bearMaulScare) {
-    bearMaulScare.trigger(camera);
+    bearMaulScare.trigger(camera, activeBossKind);
   }
   sound.playPenaltyBuzzer();
 
   if (network.isHost) {
-    network.broadcast({ type: 'fx', fxType: 'bear_maul' });
+    network.broadcast({ type: 'fx', fxType: 'bear_maul', bossKind: activeBossKind });
   }
 }
 
 function finalizeMaulGameOver() {
   gameState = 'GAME_OVER';
-  const statusText = 'MAULED BY THE GRIZZLY! SHOOT PADDLE TO RETRY!';
+  const beast = activeBossKind === 'yeti' ? 'YETI' : 'GRIZZLY';
+  const statusText = `MAULED BY THE ${beast}! SHOOT PADDLE TO RETRY!`;
   scoreboard.setTargetVisible(true, 'RETRY', 2.0);
   scoreboard.setData({
     round: 'MAULED!',
@@ -470,6 +656,7 @@ function finalizeMaulGameOver() {
     network.broadcast({
       type: 'state',
       gameState,
+      biome: currentBiome,
       roundTimer: 0,
       scores: playerScores,
       pops: playerPops,
@@ -489,7 +676,9 @@ function handleStartTargetHit() {
   sound.playWoodShatter();
 
   if (!network.isHost) return;
-  if (gameState === 'IDLE' || gameState === 'GAME_OVER' || gameState === 'MATCH_COMPLETE') {
+  if (gameState === 'BETWEEN_ROUNDS') {
+    startMountainRound();
+  } else if (gameState === 'IDLE' || gameState === 'GAME_OVER' || gameState === 'MATCH_COMPLETE') {
     startMatch();
   }
 }
@@ -500,7 +689,7 @@ function executeFx(fx) {
   const dir = fx.direction ? new THREE.Vector3(...fx.direction) : new THREE.Vector3(0, 0, -1);
 
   if (fx.fxType === 'bear_maul') {
-    if (bearMaulScare) bearMaulScare.trigger(camera);
+    if (bearMaulScare) bearMaulScare.trigger(camera, fx.bossKind || 'bear');
     sound.playPenaltyBuzzer();
     return;
   }
@@ -520,17 +709,18 @@ function executeFx(fx) {
   }
 
   if (fx.fxType === 'kill') {
-    const splinters = fx.kind === 'bear' ? 52 : 30;
-    const chips = fx.kind === 'bear' ? 22 : 12;
-    particles.spawnWoodSplinters(point, dir, splinters, chips, fx.kind === 'bear' ? 1.35 : 1.1);
-    particles.spawnSawdustPuff(point, fx.kind === 'bear' ? 12 : 7);
+    const isBoss = fx.kind === 'bear' || fx.kind === 'yeti';
+    const splinters = isBoss ? 52 : 30;
+    const chips = isBoss ? 22 : 12;
+    particles.spawnWoodSplinters(point, dir, splinters, chips, isBoss ? 1.35 : 1.1);
+    particles.spawnSawdustPuff(point, isBoss ? 12 : 7);
     if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#fbbf24');
 
     sound.playWoodShatter();
     sound.playWoodClatter();
-    if (fx.kind === 'doe') {
+    if (fx.kind === 'doe' || fx.kind === 'ibex_female') {
       sound.playPenaltyBuzzer();
-    } else if (fx.kind === 'bear') {
+    } else if (isBoss) {
       sound.playRoundComplete();
     } else if (fx.isBonus) {
       sound.playBonusDing();
@@ -580,7 +770,8 @@ function resolveShotAuthoritatively(shot) {
           playerPops[shot.playerId] = (playerPops[shot.playerId] || 0) + 1;
         }
 
-        if (popData.kind === 'bear' && popData.isFatal) {
+        const isBoss = popData.kind === 'bear' || popData.kind === 'yeti';
+        if (isBoss && popData.isFatal) {
           network.activePlayers.forEach((pid) => {
             playerScores[pid] = (playerScores[pid] || 0) + 200;
           });
@@ -605,14 +796,16 @@ function resolveShotAuthoritatively(shot) {
         executeFx(fxPayload);
         network.broadcast(fxPayload);
 
-        if ((gameState === 'BONUS_1' || gameState === 'ROUND_1') && popData.isBonus) {
-          spawnCritter(null, gameState === 'BONUS_1' || Math.random() < 0.45);
+        if ((gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'ROUND_1' || gameState === 'ROUND_2') && popData.isBonus) {
+          spawnCritter(null, gameState.startsWith('BONUS') || Math.random() < 0.45);
         }
 
-        if (popData.kind === 'bear' && popData.isFatal) {
-          pendingBonusTimeout = setTimeout(() => {
-            pendingBonusTimeout = null;
-            if (gameState === 'BOSS_1') startBonusRound();
+        if (isBoss && popData.isFatal) {
+          const bossStage = gameState;
+          pendingTransitionTimeout = setTimeout(() => {
+            pendingTransitionTimeout = null;
+            if (gameState === 'BOSS_1' && bossStage === 'BOSS_1') startBonusRound(1);
+            else if (gameState === 'BOSS_2' && bossStage === 'BOSS_2') startBonusRound(2);
           }, 1100);
         }
         return;
@@ -690,6 +883,9 @@ network.onPose = (data) => {
 };
 network.onStateSnapshot = (snap) => {
   if (snap.type === 'state') {
+    if (snap.biome && snap.biome !== currentBiome) {
+      applyBiomePresentation(snap.biome);
+    }
     gameState = snap.gameState;
     roundTimer = snap.roundTimer;
     if (snap.scores) playerScores = { ...playerScores, ...snap.scores };
@@ -717,13 +913,22 @@ network.onStateSnapshot = (snap) => {
       if (!a) {
         if (e.kind === 'buck' || e.kind === 'doe') {
           a = new WoodenDeer({ isBuck: e.isBuck, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'ibex_male' || e.kind === 'ibex_female') {
+          a = new WoodenIbex({ isMale: e.isBuck, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'bear') {
           a = new WoodenBear({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length });
+          activeBoss = a;
+        } else if (e.kind === 'yeti') {
+          a = new WoodenYeti({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length });
           activeBoss = a;
         } else if (e.kind === 'squirrel') {
           a = new WoodenSquirrel({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'rabbit') {
           a = new WoodenRabbit({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'marmot') {
+          a = new WoodenMarmot({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'hawk') {
+          a = new WoodenHawk({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         }
         if (a) {
           a.networkId = e.id;
@@ -771,7 +976,10 @@ network.onStatusChange = (msg) => {
   if (statusEl) statusEl.textContent = msg;
 };
 
-// --- Lobby Buttons ---
+// --- Biome Picker & Lobby Buttons ---
+if (btnBiomeForest) btnBiomeForest.addEventListener('click', () => selectStartBiome('temperate'));
+if (btnBiomeMountain) btnBiomeMountain.addEventListener('click', () => selectStartBiome('mountain'));
+
 btnSolo.addEventListener('click', () => {
   btnSolo.classList.add('active');
   btnHost.classList.remove('active');
@@ -1000,7 +1208,7 @@ function animate(currentTime) {
   elapsedTime += dt;
 
   if (network.isHost) {
-    if (gameState === 'ROUND_1' || gameState === 'BONUS_1') {
+    if (gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'BONUS_1' || gameState === 'BONUS_2') {
       roundTimer -= dt;
       const sec = Math.ceil(roundTimer);
       if (sec <= 5 && sec > 0 && sec !== lastTickSecond) {
@@ -1009,32 +1217,34 @@ function animate(currentTime) {
       }
       if (roundTimer <= 0) {
         roundTimer = 0;
-        if (gameState === 'ROUND_1') startBossAttack();
-        else finishMatch();
+        if (gameState === 'ROUND_1') startBossAttack('bear');
+        else if (gameState === 'ROUND_2') startBossAttack('yeti');
+        else if (gameState === 'BONUS_1') enterBetweenRounds();
+        else if (gameState === 'BONUS_2') finishMatch();
       }
     }
 
     if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
-      let deerCount = 0;
+      let primaryCount = 0;
       let critterCount = 0;
       targets.forEach((a) => {
         if (!a.isAlive) return;
-        if (a.kind === 'buck' || a.kind === 'doe') deerCount++;
-        else if (a.kind === 'squirrel' || a.kind === 'rabbit') critterCount++;
+        if (a.isBonus) critterCount++;
+        else primaryCount++;
       });
-      if (deerCount < 2) spawnDeer(Math.random() < 0.55);
+      if (primaryCount < 2) spawnPrimaryAnimal(Math.random() < 0.55);
       if (critterCount < 2) spawnCritter(null, Math.random() < 0.5);
-    } else if (gameState === 'ROUND_1') {
-      let deerCount = 0;
+    } else if (gameState === 'ROUND_1' || gameState === 'ROUND_2') {
+      let primaryCount = 0;
       let critterCount = 0;
       targets.forEach((a) => {
         if (!a.isAlive) return;
-        if (a.kind === 'buck' || a.kind === 'doe') deerCount++;
-        else if (a.kind === 'squirrel' || a.kind === 'rabbit') critterCount++;
+        if (a.isBonus) critterCount++;
+        else primaryCount++;
       });
-      if (deerCount < 4) spawnDeer(Math.random() < 0.65);
+      if (primaryCount < 4) spawnPrimaryAnimal(Math.random() < 0.65);
       if (critterCount < 3) spawnCritter(null, Math.random() < 0.45);
-    } else if (gameState === 'BONUS_1') {
+    } else if (gameState === 'BONUS_1' || gameState === 'BONUS_2') {
       const alive = targets.filter((a) => a.isAlive).length;
       if (alive < 7) spawnCritter(null, Math.random() < 0.55);
     }
@@ -1049,11 +1259,14 @@ function animate(currentTime) {
     }
   }
 
-  // Bear Counter Breach -> Trigger Scary Jumpscare Maul!
-  if (network.isHost && gameState === 'BOSS_1' && activeBoss && activeBoss.isAlive) {
-    if (activeBoss.hasReachedCounter) {
-      triggerBearMaulScare();
-    }
+  if (
+    network.isHost &&
+    (gameState === 'BOSS_1' || gameState === 'BOSS_2') &&
+    activeBoss &&
+    activeBoss.isAlive &&
+    activeBoss.hasReachedCounter
+  ) {
+    triggerBossMaulScare();
   }
 
   if (gameState === 'MAUL_SCARE' && bearMaulScare) {
@@ -1100,6 +1313,7 @@ function animate(currentTime) {
       network.broadcast({
         type: 'state',
         gameState,
+        biome: currentBiome,
         roundTimer,
         scores: playerScores,
         pops: playerPops,
@@ -1155,12 +1369,8 @@ async function boot() {
   checkXRSupport();
 
   sound.init();
-  sound.setBiomeAmbience();
-
-  spawnDeer(true);
-  spawnDeer(false);
-  spawnCritter('rabbit', true);
-  spawnCritter('squirrel', false);
+  applyBiomePresentation(selectedStartBiome);
+  populateIdlePreview();
 
   lastFrameTime = performance.now();
   renderer.setAnimationLoop(animate);

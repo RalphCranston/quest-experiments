@@ -9,8 +9,11 @@ const AUDIO_FILES = [
   'penalty_buzzer',
   'bonus_ding',
   'ambience_temperate',
+  'ambience_mountain',
   'bear_roar',
   'bear_attack',
+  'yeti_roar',
+  'yeti_attack',
   'wood_crack',
   'wood_shatter',
   'wood_clatter',
@@ -88,8 +91,12 @@ class SoundEngine {
         .then((buf) => this.ctx.decodeAudioData(buf))
         .then((decoded) => {
           this.audioBuffers.set(name, decoded);
-          if (name === 'ambience_temperate' && this.isAmbienceRunning && !this.currentAmbienceSource) {
-            this._startAmbienceTrack(0.24, 1.0);
+          if (
+            name === `ambience_${this.activeBiome}` &&
+            this.isAmbienceRunning &&
+            !this.currentAmbienceSource
+          ) {
+            this._startAmbienceTrack(this.activeBiome, 0.24, 1.0);
           }
         })
         .catch(() => {
@@ -136,18 +143,44 @@ class SoundEngine {
     }
   }
 
-  setBiomeAmbience() {
+  setBiomeAmbience(biome = 'temperate') {
+    if (biome !== 'mountain') biome = 'temperate';
+    const prev = this.activeBiome;
+    this.activeBiome = biome;
     this.ensureContext();
     if (!this.ctx) return;
-    if (this.currentAmbienceSource && this.isAmbienceRunning) return;
-    this._startAmbienceTrack(0.24, 1.2);
+
+    if (this.currentAmbienceSource && prev === biome && this.isAmbienceRunning) return;
+
+    const fadeDuration = 1.1;
+    if (this.currentAmbienceGain && this.currentAmbienceSource) {
+      const oldGain = this.currentAmbienceGain;
+      const oldSource = this.currentAmbienceSource;
+      const now = this.ctx.currentTime;
+      try {
+        oldGain.gain.cancelScheduledValues(now);
+        oldGain.gain.setValueAtTime(oldGain.gain.value, now);
+        oldGain.gain.linearRampToValueAtTime(0.001, now + fadeDuration);
+        setTimeout(() => {
+          try {
+            oldSource.stop();
+            oldSource.disconnect();
+            oldGain.disconnect();
+          } catch (_) {}
+        }, fadeDuration * 1000 + 50);
+      } catch (_) {}
+      this.currentAmbienceGain = null;
+      this.currentAmbienceSource = null;
+    }
+
+    this._startAmbienceTrack(biome, 0.24, fadeDuration);
   }
 
-  _startAmbienceTrack(targetGain = 0.24, fadeDuration = 1.2) {
+  _startAmbienceTrack(biome = 'temperate', targetGain = 0.24, fadeDuration = 1.2) {
     if (!this.ctx) return;
     this.isAmbienceRunning = true;
 
-    const buffer = this.audioBuffers.get('ambience_temperate');
+    const buffer = this.audioBuffers.get(`ambience_${biome}`);
     if (buffer) {
       if (this.proceduralAmbienceActive) {
         try {
@@ -270,6 +303,26 @@ class SoundEngine {
   playBearAttack() {
     if (this.playSample('bear_attack', { volume: 1.1 })) return;
     this._synthBearRoar();
+  }
+
+  playYetiRoar() {
+    if (this.playSample('yeti_roar', { volume: 1.0 })) return;
+    this._synthBearRoar();
+  }
+
+  playYetiAttack() {
+    if (this.playSample('yeti_attack', { volume: 1.1 })) return;
+    this._synthBearRoar();
+  }
+
+  playBossRoar(kind = 'bear') {
+    if (kind === 'yeti') this.playYetiRoar();
+    else this.playBearRoar();
+  }
+
+  playBossAttack(kind = 'bear') {
+    if (kind === 'yeti') this.playYetiAttack();
+    else this.playBearAttack();
   }
 
   // --- Procedural Web Audio Fallbacks ---

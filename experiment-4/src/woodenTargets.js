@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { cloneModel } from './assets.js';
-import { TRACK_LANES, getStageFloorY } from './woodenStage.js';
+import { TRACK_LANES, HAWK_WIRE_LANES, HAWK_WIRE_Y, getStageFloorY } from './woodenStage.js';
 import { sound } from './audio.js';
 
 function zonePartFromName(pieceName) {
@@ -67,7 +67,9 @@ class WoodenCutoutTarget {
     const laneZ =
       position !== null
         ? position.z
-        : TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+        : this.mode === 'wire'
+          ? HAWK_WIRE_LANES[Math.floor(Math.random() * HAWK_WIRE_LANES.length)]
+          : TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
     const startX =
       position !== null
         ? position.x
@@ -75,16 +77,26 @@ class WoodenCutoutTarget {
           ? -7.3
           : 7.3;
 
-    this.group.position.set(startX, getStageFloorY(laneZ), laneZ);
+    const initialY = this.mode === 'wire' ? (position?.y ?? HAWK_WIRE_Y - 0.56) : getStageFloorY(laneZ);
+    this.baseWireY = initialY;
+    this.group.position.set(startX, initialY, laneZ);
 
-    const trolley = cloneModel('trolley_hinge');
-    if (trolley) {
-      this.group.add(trolley);
+    if (this.mode === 'wire') {
+      const hanger = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.008, 0.008, Math.max(0.2, HAWK_WIRE_Y - initialY + 0.1), 6),
+        new THREE.MeshPhongMaterial({ color: 0x26262a, shininess: 48 })
+      );
+      hanger.position.set(0, 0.35 + (HAWK_WIRE_Y - initialY) * 0.5, 0);
+      this.group.add(hanger);
+    } else {
+      const trolley = cloneModel('trolley_hinge');
+      if (trolley) {
+        this.group.add(trolley);
+      }
     }
 
     this.hingePivot = new THREE.Group();
-    this.hingePivot.position.set(0, 0.04 + yOffset, 0);
-    // Start laid flat behind cover if popup mode, upright if sliding along rail
+    this.hingePivot.position.set(0, this.mode === 'wire' ? 0 : 0.04 + yOffset, 0);
     this.hingeAngle = this.mode === 'popup' ? -Math.PI * 0.5 : 0.0;
     this.hingeTarget = 0.0;
     this.hingeVel = this.mode === 'popup' ? 11.5 : 0.0;
@@ -92,7 +104,12 @@ class WoodenCutoutTarget {
     this.group.add(this.hingePivot);
 
     this.flipGroup = new THREE.Group();
-    this.flipGroup.scale.x = this.mode === 'track' ? this.dirX : (Math.random() < 0.5 ? 1 : -1);
+    this.flipGroup.scale.x =
+      this.mode === 'track' || this.mode === 'wire'
+        ? this.dirX
+        : Math.random() < 0.5
+          ? 1
+          : -1;
     this.hingePivot.add(this.flipGroup);
 
     this.pieces = [];
@@ -141,12 +158,14 @@ class WoodenCutoutTarget {
   }
 
   _buildHeadlessFallback() {
-    if (this.kind === 'squirrel' || this.kind === 'rabbit') {
+    if (this.kind === 'squirrel' || this.kind === 'rabbit' || this.kind === 'marmot' || this.kind === 'hawk') {
+      const thirdName =
+        this.kind === 'squirrel' ? 'Piece_Tail' : this.kind === 'hawk' ? 'Piece_Wing' : 'Piece_Hind';
       return buildFallbackCutoutGroup(
         [
           ['Piece_Head', 0.16, 0.30, 0.18, 0.18],
           ['Piece_Body', 0.0, 0.20, 0.24, 0.22],
-          [this.kind === 'squirrel' ? 'Piece_Tail' : 'Piece_Hind', -0.16, 0.26, 0.16, 0.22],
+          [thirdName, -0.16, 0.26, 0.16, 0.22],
         ],
         0x9c5a2d
       );
@@ -241,11 +260,11 @@ class WoodenCutoutTarget {
       this.pieces.find((p) => p.intact && p.part === hitPart) ||
       this.pieces.find((p) => p.intact);
 
-    // 1. SQUIRREL & RABBIT: 1st hit shatters entire small cutout (+50 pts)
-    if (this.kind === 'squirrel' || this.kind === 'rabbit') {
+    // 1. SMALL CRITTERS (Squirrel, Rabbit, Marmot, Hawk): 1st hit shatters entire cutout (+50 pts)
+    if (this.isBonus) {
       this.hp = 0;
       this.isAlive = false;
-      this._shatterAllRemaining(worldHit, dir, particles, 1.1);
+      this._shatterAllRemaining(worldHit, dir, particles, 1.15);
       return {
         points: 50,
         bonusText: `${this.kind.toUpperCase()} SHATTER! +50`,
@@ -259,25 +278,26 @@ class WoodenCutoutTarget {
       };
     }
 
-    // 2. DOE: 1st hit ANYWHERE shatters whole cutout (-150 pts penalty)
+    // 2. FEMALE CERVIDS (Doe / Female Ibex): 1st hit ANYWHERE shatters whole cutout (-150 pts penalty)
     if (!this.isBuck) {
       this.hp = 0;
       this.isAlive = false;
       this._shatterAllRemaining(worldHit, dir, particles, 1.25);
+      const femaleLabel = this.kind === 'ibex_female' ? 'FEMALE IBEX PENALTY! -150' : 'DOE PENALTY! -150';
       return {
         points: -150,
-        bonusText: 'DOE PENALTY! -150',
+        bonusText: femaleLabel,
         position: worldHit,
         textColor: '#ef4444',
         isKilled: true,
         isFatal: true,
         sound: 'doe_shatter',
         isBuck: false,
-        kind: 'doe',
+        kind: this.kind,
       };
     }
 
-    // 3. BUCK VITAL SHOT (Piece_Head or Piece_Heart): Instant full wood shatter!
+    // 3. MALE VITALS (Buck / Male Ibex Head or Heart): Instant full wood shatter!
     if (hitPart === 'head' || hitPart === 'heart') {
       this.hp = 0;
       this.isAlive = false;
@@ -289,8 +309,7 @@ class WoodenCutoutTarget {
       const totalPts = 150 + bonus;
 
       let msg = hitPart === 'heart' ? 'VITAL HEART SHATTER!' : 'VITAL HEAD SHATTER!';
-      if (bonus > 0) msg += ` +${totalPts}`;
-      else msg += ' +150';
+      msg += ` +${totalPts}`;
 
       return {
         points: totalPts,
@@ -301,25 +320,26 @@ class WoodenCutoutTarget {
         isFatal: true,
         sound: 'buck_shatter',
         isBuck: true,
-        kind: 'buck',
+        kind: this.kind,
       };
     }
 
-    // 4. BUCK BODY SHOT: Blast ONLY struck wood piece, recoil on hinge, decrement HP (3 -> 0)
+    // 4. MALE BODY SHOT: Blast ONLY struck wood piece, recoil on hinge, decrement HP (3 -> 0)
+    const noun = this.kind === 'ibex_male' ? 'IBEX' : 'BUCK';
     this.hp -= 1;
     if (this.hp <= 0) {
       this.isAlive = false;
       this._shatterAllRemaining(worldHit, dir, particles, 1.15);
       return {
         points: 100,
-        bonusText: 'BUCK SPLINTERED! +100',
+        bonusText: `${noun} SPLINTERED! +100`,
         position: worldHit,
         textColor: '#38bdf8',
         isKilled: true,
         isFatal: true,
         sound: 'buck_shatter',
         isBuck: true,
-        kind: 'buck',
+        kind: this.kind,
       };
     }
 
@@ -344,7 +364,7 @@ class WoodenCutoutTarget {
       isFatal: false,
       sound: 'wood_crack',
       isBuck: true,
-      kind: 'buck',
+      kind: this.kind,
     };
   }
 
@@ -366,6 +386,17 @@ class WoodenCutoutTarget {
         this.hingeTarget = -Math.PI * 0.5;
         sound.playHingePopup();
       } else if (this.isPoppingDown && this.hingeAngle <= -Math.PI * 0.46) {
+        this.isAlive = false;
+        this.escaped = true;
+      }
+      return;
+    }
+
+    if (this.mode === 'wire') {
+      this.group.position.x += this.dirX * this.speed * dt;
+      this.group.position.y = this.baseWireY + Math.sin(this.stateTimer * 3.8) * 0.14;
+      this.hingePivot.rotation.z = Math.sin(this.stateTimer * 4.5) * 0.12;
+      if (Math.abs(this.group.position.x) > 7.55) {
         this.isAlive = false;
         this.escaped = true;
       }
@@ -448,6 +479,59 @@ export class WoodenRabbit extends WoodenCutoutTarget {
       position,
       dirX,
       popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenIbex extends WoodenCutoutTarget {
+  constructor({ isMale = true, mode = 'track', position = null, dirX = 1, popupDuration = 4.2, yOffset = 0 } = {}) {
+    super({
+      kind: isMale ? 'ibex_male' : 'ibex_female',
+      modelName: isMale ? 'cutout_ibex_male' : 'cutout_ibex_female',
+      isBuck: isMale,
+      isBonus: false,
+      maxHp: isMale ? 3 : 1,
+      speed: (isMale ? 2.35 : 2.15) + Math.random() * 0.75,
+      mode,
+      position,
+      dirX,
+      popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenMarmot extends WoodenCutoutTarget {
+  constructor({ mode = 'popup', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+    super({
+      kind: 'marmot',
+      modelName: 'cutout_marmot',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 2.8 + Math.random() * 0.8,
+      mode,
+      position,
+      dirX,
+      popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenHawk extends WoodenCutoutTarget {
+  constructor({ mode = 'wire', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'hawk',
+      modelName: 'cutout_hawk',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 3.4 + Math.random() * 0.9,
+      mode,
+      position,
+      dirX,
       yOffset,
     });
   }

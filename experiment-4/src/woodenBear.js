@@ -10,8 +10,9 @@ import { sound } from './audio.js';
  * - Blasts off exact struck planks anywhere hit
  */
 export class WoodenBear {
-  constructor({ position = null, playerCount = 1 } = {}) {
-    this.kind = 'bear';
+  constructor({ kind = 'bear', position = null, playerCount = 1 } = {}) {
+    this.kind = kind === 'yeti' ? 'yeti' : 'bear';
+    this.modelName = this.kind === 'yeti' ? 'cutout_yeti_charge' : 'cutout_bear_charge';
     this.isBuck = false;
     this.isAlive = true;
     this.hasReachedCounter = false;
@@ -20,7 +21,7 @@ export class WoodenBear {
     this.maxHp = this.playerCount === 1 ? 3.0 : this.playerCount === 2 ? 5.0 : 7.0;
     this.hp = this.maxHp;
 
-    this.baseSpeed = 3.1;
+    this.baseSpeed = this.kind === 'yeti' ? 3.35 : 3.1;
     this.speed = this.baseSpeed;
     this.rockPhase = 0;
     this.laneSwitchTimer = 0.8 + Math.random() * 0.6;
@@ -60,10 +61,10 @@ export class WoodenBear {
   }
 
   _buildCutout() {
-    let model = cloneModel('cutout_bear_charge');
+    let model = cloneModel(this.modelName);
     if (!model) {
       model = new THREE.Group();
-      const mat = new THREE.MeshLambertMaterial({ color: 0x3b2314 });
+      const mat = new THREE.MeshLambertMaterial({ color: this.kind === 'yeti' ? 0xdbeafe : 0x3b2314 });
       [
         ['Piece_Head', 0, 1.15, 0.45, 0.45],
         ['Piece_Heart', 0, 0.72, 0.34, 0.34],
@@ -203,8 +204,8 @@ export class WoodenBear {
 
     if (this.hp / this.maxHp <= 0.5 && !this.isEnraged) {
       this.isEnraged = true;
-      this.speed = 4.2;
-      sound.playBearRoar();
+      this.speed = this.kind === 'yeti' ? 4.45 : 4.2;
+      sound.playBossRoar(this.kind);
     }
 
     if (this.hp <= 0) {
@@ -214,22 +215,23 @@ export class WoodenBear {
       });
       this._rebuildActiveHitboxes();
 
+      const killLabel = this.kind === 'yeti' ? 'YETI SHATTERED! +500' : 'GRIZZLY SHATTERED! +500';
       return {
         points: 500,
-        bonusText: 'GRIZZLY SHATTERED! +500',
+        bonusText: killLabel,
         position: worldHit,
         textColor: '#ef4444',
         isKilled: true,
         isFatal: true,
         sound: 'bear_shatter',
-        kind: 'bear',
+        kind: this.kind,
       };
     }
 
     if (isVital) {
-      // Stagger backward on vital shot! Keep Head & Heart attached until final fatal shatter unless HP < 1.2
+      // Stagger backward on vital shot! Keep Head & Heart attached until final fatal shatter
       this.group.position.z = Math.max(-18.5, this.group.position.z - 0.65);
-      sound.playBearRoar();
+      sound.playBossRoar(this.kind);
       return {
         points: 0,
         bonusText: `VITAL ${hitPart.toUpperCase()} HIT! (${Math.ceil(this.hp)}/${this.maxHp})`,
@@ -238,7 +240,7 @@ export class WoodenBear {
         isKilled: false,
         isFatal: false,
         sound: 'wood_shatter',
-        kind: 'bear',
+        kind: this.kind,
       };
     }
 
@@ -259,7 +261,7 @@ export class WoodenBear {
       isKilled: false,
       isFatal: false,
       sound: 'wood_crack',
-      kind: 'bear',
+      kind: this.kind,
     };
   }
 
@@ -311,7 +313,7 @@ export class WoodenBear {
 }
 
 /**
- * BearMaulScare: Terrifying full-eyesight jumpscare cutout lunge when the Bear reaches the counter
+ * BearMaulScare: Terrifying full-eyesight jumpscare cutout lunge when Bear or Yeti breaches counter
  */
 export class BearMaulScare {
   constructor(scene) {
@@ -320,22 +322,30 @@ export class BearMaulScare {
     this.isDone = false;
     this.timer = 0;
     this.duration = 1.55;
+    this.bossKind = 'bear';
 
     this.group = new THREE.Group();
     this.group.visible = false;
     this.scene.add(this.group);
 
-    let model = cloneModel('cutout_bear_maul');
-    if (!model) {
-      model = new THREE.Mesh(
+    this.bearModel =
+      cloneModel('cutout_bear_maul') ||
+      new THREE.Mesh(
         new THREE.BoxGeometry(1.5, 1.6, 0.04),
         new THREE.MeshLambertMaterial({ color: 0x2b1710 })
       );
-    }
-    this.model = model;
-    // Offset vertically so glowing jaws & raised paws center in player's eyes
-    this.model.position.set(0, -0.92, 0);
-    this.group.add(this.model);
+    this.bearModel.position.set(0, -0.92, 0);
+    this.group.add(this.bearModel);
+
+    this.yetiModel =
+      cloneModel('cutout_yeti_maul') ||
+      new THREE.Mesh(
+        new THREE.BoxGeometry(1.5, 1.6, 0.04),
+        new THREE.MeshLambertMaterial({ color: 0xdbeafe })
+      );
+    this.yetiModel.position.set(0, -0.92, 0);
+    this.yetiModel.visible = false;
+    this.group.add(this.yetiModel);
 
     this.scareLight = new THREE.PointLight(0xff3b1f, 0.0, 4.5);
     this.scareLight.position.set(0, 0.2, 0.55);
@@ -348,11 +358,16 @@ export class BearMaulScare {
     this._endPos = new THREE.Vector3();
   }
 
-  trigger(camera) {
+  trigger(camera, bossKind = 'bear') {
     this.active = true;
     this.isDone = false;
     this.timer = 0;
+    this.bossKind = bossKind === 'yeti' ? 'yeti' : 'bear';
     this.group.visible = true;
+
+    this.bearModel.visible = this.bossKind === 'bear';
+    this.yetiModel.visible = this.bossKind === 'yeti';
+    this.scareLight.color.setHex(this.bossKind === 'yeti' ? 0xff4d6d : 0xff3b1f);
 
     camera.getWorldPosition(this._camPos);
     camera.getWorldQuaternion(this._camQuat);
@@ -363,8 +378,8 @@ export class BearMaulScare {
     this.group.position.copy(this._startPos);
     this.group.lookAt(this._camPos);
 
-    sound.playBearAttack();
-    sound.playBearRoar();
+    sound.playBossAttack(this.bossKind);
+    sound.playBossRoar(this.bossKind);
   }
 
   update(dt, camera) {
@@ -378,12 +393,10 @@ export class BearMaulScare {
       this._endPos.copy(this._camPos).addScaledVector(this._camFwd, 0.68);
     }
 
-    // Explosive 0.18s lunge straight into eyesight
     const lungeT = Math.min(1.0, this.timer / 0.18);
     const easeOut = 1.0 - Math.pow(1.0 - lungeT, 3);
     this.group.position.lerpVectors(this._startPos, this._endPos, easeOut);
 
-    // Violent terrifying maul shake right in player's face
     const shake = Math.sin(this.timer * 58.0) * 0.035;
     this.group.position.x += shake;
     this.group.position.y += Math.cos(this.timer * 46.0) * 0.025;
@@ -405,5 +418,11 @@ export class BearMaulScare {
     this.timer = 0;
     this.group.visible = false;
     this.scareLight.intensity = 0;
+  }
+}
+
+export class WoodenYeti extends WoodenBear {
+  constructor(opts = {}) {
+    super({ ...opts, kind: 'yeti' });
   }
 }
