@@ -293,6 +293,59 @@ function spawnPrimaryAnimal(isMale = Math.random() < 0.65, isGolden = false) {
   return target;
 }
 
+function spawnGoldenAnimal(forceSpecies = null) {
+  const pool =
+    currentBiome === 'jungle'
+      ? ['boar_male', 'monkey', 'snake']
+      : currentBiome === 'mountain'
+        ? ['ibex_male', 'hawk', 'marmot']
+        : ['buck', 'squirrel', 'rabbit'];
+  const species =
+    forceSpecies && pool.includes(forceSpecies)
+      ? forceSpecies
+      : pool[Math.floor(Math.random() * pool.length)];
+
+  const dirX = Math.random() < 0.5 ? 1 : -1;
+  const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+  const trackPos = new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ);
+
+  let target;
+  let label = species.toUpperCase();
+  if (species === 'buck') {
+    target = new WoodenDeer({ isBuck: true, isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'BUCK';
+  } else if (species === 'squirrel') {
+    target = new WoodenSquirrel({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'SQUIRREL';
+  } else if (species === 'rabbit') {
+    target = new WoodenRabbit({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'RABBIT';
+  } else if (species === 'ibex_male') {
+    target = new WoodenIbex({ isMale: true, isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'IBEX';
+  } else if (species === 'hawk') {
+    target = new WoodenHawk({ isGolden: true, mode: 'wire', dirX });
+    label = 'HAWK';
+  } else if (species === 'marmot') {
+    target = new WoodenMarmot({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'MARMOT';
+  } else if (species === 'boar_male') {
+    target = new WoodenBoar({ isMale: true, isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'BOAR';
+  } else if (species === 'monkey') {
+    target = new WoodenMonkey({ isGolden: true, mode: 'wire', dirX });
+    label = 'MONKEY';
+  } else {
+    target = new WoodenSnake({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'SNAKE';
+  }
+
+  target.networkId = nextEntityId++;
+  scene.add(target.group);
+  targets.push(target);
+  return { target, label };
+}
+
 function spawnCritter(forceKind = null, preferPopup = false) {
   const isMtn = currentBiome === 'mountain';
   const isJungle = currentBiome === 'jungle';
@@ -1136,17 +1189,17 @@ network.onStateSnapshot = (snap) => {
         } else if (e.kind === 'gorilla') {
           a = new WoodenGorilla({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
         } else if (e.kind === 'squirrel') {
-          a = new WoodenSquirrel({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+          a = new WoodenSquirrel({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'rabbit') {
-          a = new WoodenRabbit({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+          a = new WoodenRabbit({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'marmot') {
-          a = new WoodenMarmot({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+          a = new WoodenMarmot({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'hawk') {
-          a = new WoodenHawk({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+          a = new WoodenHawk({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         } else if (e.kind === 'monkey') {
-          a = new WoodenMonkey({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+          a = new WoodenMonkey({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         } else if (e.kind === 'snake') {
-          a = new WoodenSnake({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+          a = new WoodenSnake({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'frog') {
           a = new WoodenFrog({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         } else if (e.kind === 'snow_hare') {
@@ -1476,10 +1529,8 @@ function animate(currentTime) {
         roundTimer > 3.0
       ) {
         goldenSpawnedThisRound = true;
-        spawnPrimaryAnimal(true, true);
-        const goldName =
-          currentBiome === 'jungle' ? 'BOAR' : currentBiome === 'mountain' ? 'IBEX' : 'BUCK';
-        const goldMsg = `★ GOLDEN ${goldName} APPEARED! SHOOT HEAD/HEART (+500/+600)! ★`;
+        const { label: goldName } = spawnGoldenAnimal();
+        const goldMsg = `★ GOLDEN ${goldName} APPEARED! CATCH IT FAST (+500/+600)! ★`;
         const goldFx = { type: 'fx', fxType: 'gold_spawn', text: goldMsg };
         executeFx(goldFx);
         network.broadcast(goldFx);

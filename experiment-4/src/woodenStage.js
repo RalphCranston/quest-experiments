@@ -175,9 +175,9 @@ export class WoodenStage {
     }
     floorGeom.computeVertexNormals();
 
-    const floorTex = getTexture('wood_stage_floor');
+    const floorTex = getTexture('wood_floor_forest') || getTexture('wood_stage_floor');
     this.floorMat = new THREE.MeshLambertMaterial({
-      color: 0xdfcfb9,
+      color: 0xebe5da,
       map: floorTex || null,
     });
     const floorMesh = new THREE.Mesh(floorGeom, this.floorMat);
@@ -186,9 +186,13 @@ export class WoodenStage {
     this.group.add(floorMesh);
     this.shellMeshes.push(floorMesh);
 
-    // 4. Dark Timber Plank Ceiling
-    const ceilMat = new THREE.MeshLambertMaterial({ color: 0x1e1610 });
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(hallW, hallD), ceilMat);
+    // 4. Painted Wooden Sky Ceiling (swaps per biome)
+    const ceilTex = getTexture('wood_ceiling_forest');
+    this.ceilMat = new THREE.MeshLambertMaterial({
+      color: 0xede9e0,
+      map: ceilTex || null,
+    });
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(hallW, hallD), this.ceilMat);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, height, centerZ);
     this.group.add(ceiling);
@@ -454,10 +458,15 @@ export class WoodenStage {
         ? 'wood_side_wall_mountain'
         : 'wood_side_wall';
     const floorKey = isJungle
-      ? 'wood_stage_floor_jungle'
+      ? 'wood_floor_jungle'
       : isMtn
-        ? 'wood_stage_floor_mountain'
-        : 'wood_stage_floor';
+        ? 'wood_floor_mountain'
+        : 'wood_floor_forest';
+    const ceilKey = isJungle
+      ? 'wood_ceiling_jungle'
+      : isMtn
+        ? 'wood_ceiling_mountain'
+        : 'wood_ceiling_forest';
 
     this.backMat.map = getTexture(backKey) || null;
     this.backMat.color.setHex(isJungle ? 0xdbe7d8 : isMtn ? 0xedf2f7 : 0xe6ddd0);
@@ -468,8 +477,12 @@ export class WoodenStage {
     this.sideMat.needsUpdate = true;
 
     this.floorMat.map = getTexture(floorKey) || null;
-    this.floorMat.color.setHex(isJungle ? 0xd0d8c8 : isMtn ? 0xe5ecf2 : 0xdfcfb9);
+    this.floorMat.color.setHex(isJungle ? 0xdce8d6 : isMtn ? 0xeef4f8 : 0xebe5da);
     this.floorMat.needsUpdate = true;
+
+    this.ceilMat.map = getTexture(ceilKey) || null;
+    this.ceilMat.color.setHex(isJungle ? 0xdce8dc : isMtn ? 0xe8f1f8 : 0xede9e0);
+    this.ceilMat.needsUpdate = true;
 
     this.temperatePropsGroup.visible = !isMtn && !isJungle;
     this.mountainPropsGroup.visible = isMtn;

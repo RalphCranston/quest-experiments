@@ -50,6 +50,12 @@ const TEXTURE_DEFS = [
   { name: 'wood_backdrop_jungle', url: './textures/wood_backdrop_jungle.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
   { name: 'wood_side_wall_jungle', url: './textures/wood_side_wall_jungle.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
   { name: 'wood_stage_floor_jungle', url: './textures/wood_stage_floor_jungle.jpg', repeatU: 5, repeatV: 6, srgb: true, flipY: true },
+  { name: 'wood_ceiling_forest', url: './textures/wood_ceiling_forest.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_floor_forest', url: './textures/wood_floor_forest.jpg', repeatU: 3, repeatV: 3, srgb: true, flipY: true },
+  { name: 'wood_ceiling_mountain', url: './textures/wood_ceiling_mountain.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_floor_mountain', url: './textures/wood_floor_mountain.jpg', repeatU: 3, repeatV: 3, srgb: true, flipY: true },
+  { name: 'wood_ceiling_jungle', url: './textures/wood_ceiling_jungle.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_floor_jungle', url: './textures/wood_floor_jungle.jpg', repeatU: 3, repeatV: 3, srgb: true, flipY: true },
   { name: 'wood_plywood_raw', url: './textures/wood_plywood_raw.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_buck', url: './textures/cutout_buck.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_doe', url: './textures/cutout_doe.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
@@ -101,14 +107,15 @@ function convertMaterials(name, root, loadedTextures) {
           return new THREE.MeshLambertMaterial({
             name: matName,
             map: cutoutTex,
-            alphaTest: 0.35,
+            alphaTest: 0,
+            transparent: false,
             side: THREE.DoubleSide,
           });
         }
         if (matName.includes('WoodBackMat') || matName.includes('WoodEdgeMat')) {
           return new THREE.MeshLambertMaterial({
             name: matName,
-            color: matName.includes('Edge') ? 0xe7cfa9 : 0xbd9d74,
+            color: matName.includes('Edge') ? 0x7a5c3d : 0x6b4f34,
             map: rawWoodTex,
             side: THREE.DoubleSide,
           });

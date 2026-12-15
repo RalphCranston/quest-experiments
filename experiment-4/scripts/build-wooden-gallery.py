@@ -139,6 +139,45 @@ def bilinear_resize_rgba(arr, new_h, new_w):
     return out.astype(np.float32)
 
 
+def dilate_rgb_outward(rgb, solid_mask, iters=14):
+    rgb_out = rgb.copy()
+    valid = solid_mask.copy()
+    h, w = valid.shape
+    for _ in range(iters):
+        acc = np.zeros_like(rgb_out)
+        cnt = np.zeros((h, w), dtype=np.float32)
+
+        inv = ~valid
+        u = np.zeros((h, w), dtype=bool)
+        u[1:, :] = valid[:-1, :]
+        mask_u = inv & u
+        acc[1:, :] += np.where(mask_u[1:, :, None], rgb_out[:-1, :], 0.0)
+        cnt[1:] += mask_u[1:].astype(np.float32)
+
+        d = np.zeros((h, w), dtype=bool)
+        d[:-1, :] = valid[1:, :]
+        mask_d = inv & d
+        acc[:-1, :] += np.where(mask_d[:-1, :, None], rgb_out[1:, :], 0.0)
+        cnt[:-1] += mask_d[:-1].astype(np.float32)
+
+        l = np.zeros((h, w), dtype=bool)
+        l[:, 1:] = valid[:, :-1]
+        mask_l = inv & l
+        acc[:, 1:] += np.where(mask_l[:, 1:, None], rgb_out[:, :-1], 0.0)
+        cnt[:, 1:] += mask_l[:, 1:].astype(np.float32)
+
+        r = np.zeros((h, w), dtype=bool)
+        r[:, :-1] = valid[:, 1:]
+        mask_r = inv & r
+        acc[:, :-1] += np.where(mask_r[:, :-1, None], rgb_out[:, 1:], 0.0)
+        cnt[:, :-1] += mask_r[:, :-1].astype(np.float32)
+
+        fill = cnt > 0
+        rgb_out[fill] = acc[fill] / cnt[fill, None]
+        valid = valid | fill
+    return rgb_out
+
+
 def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
     raw_path = os.path.join(RAW_DIR, raw_name)
     out_path = os.path.join(TEX_DIR, out_name)
@@ -158,6 +197,8 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
     if bg_mode == "chroma_green":
         g = rgb[:, :, 1]
         is_bg_candidate = (g > 0.45) & ((g - rgb[:, :, 0]) > 0.14) & ((g - rgb[:, :, 2]) > 0.14)
+    elif bg_mode == "white_snow":
+        is_bg_candidate = (cmin > 0.88) & (diff < 0.08)
     else:
         is_bg_candidate = ((cmin > 0.78) & (diff < 0.17)) | ((lum > 0.87) & (sat < 0.14))
 
@@ -194,14 +235,13 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
             visited[cy, cx + 1] = True
             q.append((cy, cx + 1))
 
-    alpha = np.where(visited, 0.0, 1.0).astype(np.float32)
-
     adj_bg = np.zeros((h, w), dtype=bool)
     adj_bg[1:, :] |= visited[:-1, :]
     adj_bg[:-1, :] |= visited[1:, :]
     adj_bg[:, 1:] |= visited[:, :-1]
     adj_bg[:, :-1] |= visited[:, 1:]
     edge_px = (~visited) & adj_bg
+
     if bg_mode == "chroma_green":
         adj2 = adj_bg.copy()
         adj2[1:, :] |= adj_bg[:-1, :]
@@ -209,17 +249,15 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
         adj2[:, 1:] |= adj_bg[:, :-1]
         adj2[:, :-1] |= adj_bg[:, 1:]
         rim_px = (~visited) & adj2
-        alpha = np.where(edge_px, 0.45, alpha)
         green_excess = rgb[:, :, 1] - np.maximum(rgb[:, :, 0], rgb[:, :, 2])
         despill = rim_px & (green_excess > 0.0)
         rgb[:, :, 1] = np.where(despill, np.maximum(rgb[:, :, 0], rgb[:, :, 2]), rgb[:, :, 1])
-    else:
-        alpha = np.where(edge_px & (lum > 0.72), 0.35, alpha)
-        alpha = np.where(edge_px & (lum <= 0.72), 0.78, alpha)
-        rgb[edge_px & (lum > 0.72)] *= 0.65
+    elif bg_mode == "white":
+        # Erode 1px bright pale halo pixels cleanly around dark pine needles/fur
+        white_fringe = edge_px & (lum > 0.70) & (sat < 0.20)
+        visited = visited | white_fringe
 
-    px[:, :, :3] = np.clip(rgb, 0.0, 1.0)
-    px[:, :, 3] = alpha
+    alpha = np.where(visited, 0.0, 1.0).astype(np.float32)
 
     ys_nz, xs_nz = np.where(alpha > 0.25)
     if len(ys_nz) == 0 or len(xs_nz) == 0:
@@ -227,12 +265,20 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
 
     y0, y1 = int(ys_nz.min()), int(ys_nz.max())
     x0, x1 = int(xs_nz.min()), int(xs_nz.max())
-    pad = max(4, int(0.02 * max(y1 - y0 + 1, x1 - x0 + 1)))
+    pad = max(6, int(0.025 * max(y1 - y0 + 1, x1 - x0 + 1)))
     y0 = max(0, y0 - pad)
     y1 = min(h - 1, y1 + pad)
     x0 = max(0, x0 - pad)
     x1 = min(w - 1, x1 + pad)
-    cropped = px[y0 : y1 + 1, x0 : x1 + 1]
+
+    crop_rgb = np.clip(rgb[y0 : y1 + 1, x0 : x1 + 1], 0.0, 1.0)
+    crop_alpha = alpha[y0 : y1 + 1, x0 : x1 + 1]
+    crop_solid = ~visited[y0 : y1 + 1, x0 : x1 + 1]
+    crop_rgb = dilate_rgb_outward(crop_rgb, crop_solid, iters=14)
+
+    cropped = np.zeros((crop_rgb.shape[0], crop_rgb.shape[1], 4), dtype=np.float32)
+    cropped[:, :, :3] = crop_rgb
+    cropped[:, :, 3] = crop_alpha
 
     ch, cw = cropped.shape[:2]
     scale = min(1.0, float(max_dim) / float(max(ch, cw)))
@@ -301,11 +347,11 @@ def _douglas_peucker_closed(pts, eps):
     return s1[:-1] + s2[:-1]
 
 
-def extract_smooth_loops(alpha_2d, target_res=120, iso=0.45):
+def extract_smooth_loops(alpha_2d, target_res=220, iso=0.45, blur_iters=2):
     ih, iw = alpha_2d.shape
     scale = min(1.0, float(target_res) / float(max(ih, iw)))
-    gh = max(36, int(round(ih * scale)))
-    gw = max(36, int(round(iw * scale)))
+    gh = max(48, int(round(ih * scale)))
+    gw = max(48, int(round(iw * scale)))
 
     # Box-downsample into padded grid (zero border ring guarantees closed loops)
     grid = np.zeros((gh + 2, gw + 2), dtype=np.float32)
@@ -317,8 +363,8 @@ def extract_smooth_loops(alpha_2d, target_res=120, iso=0.45):
             x1 = max(x0 + 1, int(((c + 1) / gw) * iw))
             grid[r + 1, c + 1] = float(alpha_2d[y0:y1, x0:x1].mean())
 
-    # Light separable blur removes pixel stair-steps cleanly while preserving horns/tails
-    for _ in range(2):
+    # Separable blur softens tiny pixel jaggies cleanly before Marching Squares
+    for _ in range(blur_iters):
         tmp = grid.copy()
         tmp[1:-1, :] = 0.25 * grid[:-2, :] + 0.5 * grid[1:-1, :] + 0.25 * grid[2:, :]
         tmp[:, 1:-1] = 0.25 * tmp[:, :-2] + 0.5 * tmp[:, 1:-1] + 0.25 * tmp[:, 2:]
@@ -431,27 +477,29 @@ def extract_smooth_loops(alpha_2d, target_res=120, iso=0.45):
                     x1, y1 = pts[i]
                     x2, y2 = pts[(i + 1) % len(pts)]
                     area += (x1 * y2 - x2 * y1)
-                if abs(area) * 0.5 >= 0.0005:
+                if abs(area) * 0.5 >= 0.0012:
                     loops.append(pts)
 
-    # Smooth & simplify loops
+    # Non-shrinking Taubin smoothing (lambda=+0.45, mu=-0.47) preserves thin boughs & limbs
     clean_loops = []
     for pts in loops:
         n = len(pts)
-        for _ in range(3):
-            sm = []
-            for i in range(n):
-                p_prev = pts[(i - 1) % n]
-                p_cur = pts[i]
-                p_next = pts[(i + 1) % n]
-                sx = 0.25 * p_prev[0] + 0.5 * p_cur[0] + 0.25 * p_next[0]
-                sy = 0.25 * p_prev[1] + 0.5 * p_cur[1] + 0.25 * p_next[1]
-                # Keep flat resting bases crisp if near y=0
-                if p_cur[1] < 0.015:
-                    sy = p_cur[1]
-                sm.append((sx, sy))
-            pts = sm
-        simp = _douglas_peucker_closed(pts, 0.0032)
+        for _ in range(4):
+            for factor in (0.45, -0.47):
+                sm = []
+                for i in range(n):
+                    p_prev = pts[(i - 1) % n]
+                    p_cur = pts[i]
+                    p_next = pts[(i + 1) % n]
+                    avg_x = 0.5 * (p_prev[0] + p_next[0])
+                    avg_y = 0.5 * (p_prev[1] + p_next[1])
+                    sx = p_cur[0] + factor * (avg_x - p_cur[0])
+                    sy = p_cur[1] + factor * (avg_y - p_cur[1])
+                    if p_cur[1] < 0.015:
+                        sy = p_cur[1]
+                    sm.append((sx, sy))
+                pts = sm
+        simp = _douglas_peucker_closed(pts, 0.0018)
         if len(simp) >= 6:
             clean_loops.append(simp)
 
@@ -541,6 +589,8 @@ def build_smooth_cutout(
     slice_tree,
     add_hinge=True,
     butterfly_wing_pivots=False,
+    iso=0.45,
+    blur_iters=2,
 ):
     clear_scene()
     png_path = os.path.join(TEX_DIR, png_name)
@@ -549,13 +599,13 @@ def build_smooth_cutout(
     alpha_2d = np.array(img.pixels[:], dtype=np.float32).reshape((ih, iw, 4))[:, :, 3]
     bpy.data.images.remove(img)
 
-    loops = extract_smooth_loops(alpha_2d, target_res=120, iso=0.45)
+    loops = extract_smooth_loops(alpha_2d, target_res=220, iso=iso, blur_iters=blur_iters)
     if not loops:
         raise RuntimeError(f"No smooth silhouette loops found for {glb_name}")
 
     front_mat = make_mat("FrontMat", (1.0, 1.0, 1.0), roughness=0.65)
-    back_mat = make_mat("WoodBackMat", (0.76, 0.64, 0.48), roughness=0.82)
-    edge_mat = make_mat("WoodEdgeMat", (0.85, 0.72, 0.54), roughness=0.76)
+    back_mat = make_mat("WoodBackMat", (0.52, 0.38, 0.25), roughness=0.82)
+    edge_mat = make_mat("WoodEdgeMat", (0.58, 0.43, 0.28), roughness=0.76)
     iron_mat = make_mat("IronHingeMat", (0.14, 0.14, 0.16), roughness=0.5, metallic=0.8)
 
     # Create smooth extruded + routed-bevel 2D curve
@@ -563,8 +613,8 @@ def build_smooth_cutout(
     curve_data.dimensions = "2D"
     curve_data.fill_mode = "BOTH"
     curve_data.extrude = thickness_m * 0.5
-    curve_data.bevel_depth = 0.0022
-    curve_data.bevel_resolution = 1
+    curve_data.bevel_depth = 0.0020
+    curve_data.bevel_resolution = 2
 
     for pts in loops:
         sp = curve_data.splines.new("POLY")
@@ -1066,7 +1116,7 @@ if __name__ == "__main__":
         ("cutout_marmot_raw.jpg", "cutout_marmot.png", 512, "white"),
         ("cutout_yeti_charge_raw.jpg", "cutout_yeti_charge.png", 768, "white"),
         ("cutout_yeti_maul_raw.jpg", "cutout_yeti_maul.png", 768, "white"),
-        ("scenery_snow_pine_raw.jpg", "scenery_snow_pine.png", 768, "white"),
+        ("scenery_snow_pine_raw.jpg", "scenery_snow_pine.png", 768, "white_snow"),
         ("scenery_snow_boulder_raw.jpg", "scenery_snow_boulder.png", 512, "white"),
         # Tropical Jungle biome
         ("cutout_boar_male_raw.jpg", "cutout_boar_male.png", 768, "white"),
@@ -1092,7 +1142,7 @@ if __name__ == "__main__":
     build_smooth_cutout("cutout_rabbit.png", "cutout_rabbit.glb", 0.54, 0.48, 0.024, make_three_piece_tree("Piece_Hind"))
     build_smooth_cutout("cutout_bear_charge.png", "cutout_bear_charge.glb", 1.55, 1.48, 0.036, EIGHT_PIECE_BOSS_TREE)
     build_smooth_cutout("cutout_bear_maul.png", "cutout_bear_maul.glb", 1.65, 1.75, 0.032, ("leaf", "Piece_Maul"), add_hinge=False)
-    build_smooth_cutout("scenery_pine.png", "scenery_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_Pine"), add_hinge=False)
+    build_smooth_cutout("scenery_pine.png", "scenery_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_Pine"), add_hinge=False, iso=0.30, blur_iters=3)
     build_smooth_cutout("scenery_stump_bush.png", "scenery_stump_bush.glb", 1.75, 1.05, 0.030, ("leaf", "Scenery_StumpBush"), add_hinge=False)
     build_smooth_cutout("scenery_log_rock.png", "scenery_log_rock.glb", 1.90, 0.85, 0.030, ("leaf", "Scenery_LogRock"), add_hinge=False)
 
@@ -1102,7 +1152,7 @@ if __name__ == "__main__":
     build_smooth_cutout("cutout_marmot.png", "cutout_marmot.glb", 0.50, 0.54, 0.024, make_three_piece_tree("Piece_Hind"))
     build_smooth_cutout("cutout_yeti_charge.png", "cutout_yeti_charge.glb", 1.62, 1.65, 0.036, EIGHT_PIECE_BOSS_TREE)
     build_smooth_cutout("cutout_yeti_maul.png", "cutout_yeti_maul.glb", 1.70, 1.82, 0.032, ("leaf", "Piece_Maul"), add_hinge=False)
-    build_smooth_cutout("scenery_snow_pine.png", "scenery_snow_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_SnowPine"), add_hinge=False)
+    build_smooth_cutout("scenery_snow_pine.png", "scenery_snow_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_SnowPine"), add_hinge=False, iso=0.30, blur_iters=3)
     build_smooth_cutout("scenery_snow_boulder.png", "scenery_snow_boulder.glb", 1.95, 1.05, 0.032, ("leaf", "Scenery_SnowBoulder"), add_hinge=False)
 
     build_smooth_cutout("cutout_boar_male.png", "cutout_boar_male.glb", 1.45, 1.05, 0.028, SIX_PIECE_BOAR_TREE)

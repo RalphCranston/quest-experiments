@@ -52,18 +52,19 @@ class WoodenCutoutTarget {
     this.isBuck = isBuck;
     this.isBonus = isBonus;
     this.isGolden = Boolean(isGolden);
-    this.maxHp = this.isGolden ? 2 : maxHp;
+    this.maxHp = this.isBonus ? 1 : this.isGolden ? 2 : maxHp;
     this.hp = this.maxHp;
     this.isAlive = true;
     this.escaped = false;
 
     this.mode = mode; // 'track' | 'popup' | 'wire'
     this.dirX = dirX >= 0 ? 1 : -1;
-    this.speed = this.isGolden ? Math.max(speed, 3.55) : speed;
+    const minGoldSpeed = this.isBonus ? 5.2 : 4.6;
+    this.speed = this.isGolden ? Math.max(speed * 1.65, minGoldSpeed) : speed;
     this.popupDuration = popupDuration;
     this.stateTimer = 0;
     this.pauseTimer = 0;
-    this.didMidPause = false;
+    this.didMidPause = Boolean(this.isGolden);
     this.isPoppingDown = false;
     this.goldenMats = [];
     this.goldLight = null;
@@ -372,11 +373,28 @@ class WoodenCutoutTarget {
       this.pieces.find((p) => p.intact && p.part === hitPart) ||
       this.pieces.find((p) => p.intact);
 
-    // 1. SMALL CRITTERS (Squirrel, Rabbit, Marmot, Hawk): 1st hit shatters entire cutout (+50 pts)
+    // 1. SMALL CRITTERS (Squirrel, Rabbit, Marmot, Hawk, Monkey, Snake): 1st hit shatters entire cutout
     if (this.isBonus) {
       this.hp = 0;
       this.isAlive = false;
       this._shatterAllRemaining(worldHit, dir, particles, 1.15);
+      if (this.isGolden) {
+        const isLongRange = this.group.position.z <= -11.5;
+        const isFast = this.speed >= 4.5;
+        const totalPts = isLongRange || isFast ? 600 : 500;
+        return {
+          points: totalPts,
+          bonusText: `GOLDEN ${this.kind.toUpperCase()}! +${totalPts}`,
+          position: worldHit,
+          textColor: '#fde047',
+          isKilled: true,
+          isFatal: true,
+          isBonus: true,
+          isGolden: true,
+          sound: 'gold_win',
+          kind: this.kind,
+        };
+      }
       return {
         points: 50,
         bonusText: `${this.kind.toUpperCase()} SHATTER! +50`,
@@ -719,12 +737,13 @@ export class WoodenDeer extends WoodenCutoutTarget {
 }
 
 export class WoodenSquirrel extends WoodenCutoutTarget {
-  constructor({ mode = 'track', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+  constructor({ isGolden = false, mode = 'track', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
     super({
       kind: 'squirrel',
       modelName: 'cutout_squirrel',
       isBuck: false,
       isBonus: true,
+      isGolden,
       maxHp: 1,
       speed: 3.1 + Math.random() * 0.9,
       mode,
@@ -737,12 +756,13 @@ export class WoodenSquirrel extends WoodenCutoutTarget {
 }
 
 export class WoodenRabbit extends WoodenCutoutTarget {
-  constructor({ mode = 'track', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+  constructor({ isGolden = false, mode = 'track', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
     super({
       kind: 'rabbit',
       modelName: 'cutout_rabbit',
       isBuck: false,
       isBonus: true,
+      isGolden,
       maxHp: 1,
       speed: 2.9 + Math.random() * 0.85,
       mode,
@@ -774,12 +794,13 @@ export class WoodenIbex extends WoodenCutoutTarget {
 }
 
 export class WoodenMarmot extends WoodenCutoutTarget {
-  constructor({ mode = 'popup', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+  constructor({ isGolden = false, mode = 'popup', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
     super({
       kind: 'marmot',
       modelName: 'cutout_marmot',
       isBuck: false,
       isBonus: true,
+      isGolden,
       maxHp: 1,
       speed: 2.8 + Math.random() * 0.8,
       mode,
@@ -792,12 +813,13 @@ export class WoodenMarmot extends WoodenCutoutTarget {
 }
 
 export class WoodenHawk extends WoodenCutoutTarget {
-  constructor({ mode = 'wire', position = null, dirX = 1, yOffset = 0 } = {}) {
+  constructor({ isGolden = false, mode = 'wire', position = null, dirX = 1, yOffset = 0 } = {}) {
     super({
       kind: 'hawk',
       modelName: 'cutout_hawk',
       isBuck: false,
       isBonus: true,
+      isGolden,
       maxHp: 1,
       speed: 3.4 + Math.random() * 0.9,
       mode,
@@ -828,12 +850,13 @@ export class WoodenBoar extends WoodenCutoutTarget {
 }
 
 export class WoodenMonkey extends WoodenCutoutTarget {
-  constructor({ mode = 'wire', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+  constructor({ isGolden = false, mode = 'wire', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
     super({
       kind: 'monkey',
       modelName: 'cutout_monkey',
       isBuck: false,
       isBonus: true,
+      isGolden,
       maxHp: 1,
       speed: 3.3 + Math.random() * 0.9,
       mode,
@@ -846,12 +869,13 @@ export class WoodenMonkey extends WoodenCutoutTarget {
 }
 
 export class WoodenSnake extends WoodenCutoutTarget {
-  constructor({ mode = 'popup', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+  constructor({ isGolden = false, mode = 'popup', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
     super({
       kind: 'snake',
       modelName: 'cutout_snake',
       isBuck: false,
       isBonus: true,
+      isGolden,
       maxHp: 1,
       speed: 2.7 + Math.random() * 0.8,
       mode,
