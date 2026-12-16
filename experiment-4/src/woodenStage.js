@@ -309,22 +309,29 @@ export class WoodenStage {
   }
 
   _buildWoodenSceneryCutouts() {
-    // --- TEMPERATE FOREST SCENERY ---
+    // --- TEMPERATE FOREST SCENERY (Alternating Lush Douglas Fir & Western Red Cedar) ---
     const pineParts = extractParts(getModel('scenery_pine'), [2.4, 4.2, 0.04], 0x264428);
+    const cedarParts = extractParts(getModel('scenery_cedar'), [2.5, 4.2, 0.04], 0x2b4a2b);
     const pinePlacements = [
       { x: -6.4, z: -3.9, s: 0.96, ry: 0.18 },
-      { x: 6.4, z: -3.9, s: 0.96, ry: -0.18 },
-      { x: -6.2, z: -7.3, s: 1.04, ry: 0.15 },
       { x: 6.2, z: -7.3, s: 1.04, ry: -0.15 },
       { x: -6.1, z: -11.1, s: 1.08, ry: 0.12 },
-      { x: 6.1, z: -11.1, s: 1.08, ry: -0.12 },
-      { x: -6.0, z: -15.1, s: 1.12, ry: 0.10 },
       { x: 6.0, z: -15.1, s: 1.12, ry: -0.10 },
       { x: -4.2, z: -18.5, s: 1.15, ry: 0.05 },
+    ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
+    const cedarPlacements = [
+      { x: 6.4, z: -3.9, s: 0.96, ry: -0.18 },
+      { x: -6.2, z: -7.3, s: 1.04, ry: 0.15 },
+      { x: 6.1, z: -11.1, s: 1.08, ry: -0.12 },
+      { x: -6.0, z: -15.1, s: 1.12, ry: 0.10 },
       { x: 4.2, z: -18.5, s: 1.15, ry: -0.05 },
     ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
 
     buildInstancedProp(pineParts, pinePlacements).forEach((inst) => {
+      this.temperatePropsGroup.add(inst);
+      this.temperateScenery.push(inst);
+    });
+    buildInstancedProp(cedarParts, cedarPlacements).forEach((inst) => {
       this.temperatePropsGroup.add(inst);
       this.temperateScenery.push(inst);
     });

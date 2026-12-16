@@ -40,13 +40,13 @@ export class WoodenBear {
             ? 2.7
             : 0.0;
 
-    this.maxHp = 6.0;
+    this.maxHp = 9.0;
     this.hp = this.maxHp;
 
-    this.baseSpeed = this.kind === 'gorilla' ? 2.85 : this.kind === 'yeti' ? 2.70 : 2.55;
+    this.baseSpeed = this.kind === 'gorilla' ? 3.05 : this.kind === 'yeti' ? 2.90 : 2.75;
     this.speed = this.baseSpeed;
     this.rockPhase = 0;
-    this.laneSwitchTimer = 0.75 + Math.random() * 0.55;
+    this.laneSwitchTimer = 0.55 + Math.random() * 0.45;
     this.lastRumbleTime = 0;
 
     const startX = position !== null ? position.x : this.laneCenterX;
@@ -227,9 +227,9 @@ export class WoodenBear {
     this.dodgeOffsetX = (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.30);
     this.hingeVel = isVital ? -7.5 : -3.5;
 
-    if (this.hp / this.maxHp <= 0.5 && !this.isEnraged) {
+    if (this.hp / this.maxHp <= 0.55 && !this.isEnraged) {
       this.isEnraged = true;
-      this.speed = this.kind === 'gorilla' ? 3.60 : this.kind === 'yeti' ? 3.45 : 3.25;
+      this.speed = this.kind === 'gorilla' ? 3.95 : this.kind === 'yeti' ? 3.75 : 3.55;
       sound.playBossRoar(this.kind);
     }
 
@@ -259,8 +259,8 @@ export class WoodenBear {
     }
 
     if (isVital) {
-      // Smaller vital stagger (-0.30m) keeps pressure high
-      this.group.position.z = Math.max(-18.5, this.group.position.z - 0.30);
+      // Minimal vital stagger (-0.18m) keeps intense boss pressure
+      this.group.position.z = Math.max(-18.5, this.group.position.z - 0.18);
       sound.playBossRoar(this.kind);
       return {
         points: 0,
@@ -307,7 +307,7 @@ export class WoodenBear {
     this.rockPhase += dt * (this.speed * 3.2);
     this.laneSwitchTimer -= dt;
     if (this.laneSwitchTimer <= 0) {
-      this.laneSwitchTimer = 0.75 + Math.random() * 0.55;
+      this.laneSwitchTimer = 0.55 + Math.random() * 0.45;
       // Weave tightly inside player's assigned lane (+-0.68m target, +-0.85m max)
       const offsets = [-0.68, -0.32, 0.0, 0.32, 0.68];
       this.targetX = this.laneCenterX + offsets[Math.floor(Math.random() * offsets.length)];
@@ -322,7 +322,7 @@ export class WoodenBear {
     const minLaneX = this.laneCenterX - 0.85;
     const maxLaneX = this.laneCenterX + 0.85;
     const desiredX = Math.max(minLaneX, Math.min(maxLaneX, this.targetX + this.dodgeOffsetX));
-    this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, desiredX, Math.min(1, dt * 4.5));
+    this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, desiredX, Math.min(1, dt * 5.5));
     this.group.position.z += this.speed * dt;
     this.group.position.y = getStageFloorY(this.group.position.z);
 

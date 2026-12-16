@@ -681,8 +681,8 @@ def build_smooth_cutout(
     export_glb(glb_name)
 
 
-# Fracture Split Trees (clean species-exact anatomical planes, 0 pixel jaggies)
-SEVEN_PIECE_BUCK_TREE = (
+# Fracture Split Trees (tightened head/eye kill zones + tighter boss vitals)
+EIGHT_PIECE_BUCK_TREE = (
     "split",
     (0.50, 0.33),
     (0.0, -1.0),
@@ -702,9 +702,21 @@ SEVEN_PIECE_BUCK_TREE = (
                 (0.25, 0.97),
                 (
                     "split",
-                    (0.70, 0.59),
-                    (0.35, 0.94),
-                    ("leaf", "Piece_Head"),
+                    (0.70, 0.61),
+                    (0.18, 0.984),
+                    (
+                        "split",
+                        (0.82, 0.68),
+                        (1.0, 0.0),
+                        ("leaf", "Piece_Muzzle"),
+                        (
+                            "split",
+                            (0.67, 0.68),
+                            (1.0, 0.0),
+                            ("leaf", "Piece_Head"),
+                            ("leaf", "Piece_Neck"),
+                        ),
+                    ),
                     ("leaf", "Piece_Neck"),
                 ),
                 ("leaf", "Piece_Heart"),
@@ -720,7 +732,7 @@ SEVEN_PIECE_BUCK_TREE = (
     ),
 )
 
-SEVEN_PIECE_IBEX_TREE = (
+EIGHT_PIECE_IBEX_TREE = (
     "split",
     (0.50, 0.30),
     (0.0, -1.0),
@@ -731,17 +743,29 @@ SEVEN_PIECE_IBEX_TREE = (
         (1.0, 0.0),
         (
             "split",
-            (0.78, 0.68),
+            (0.78, 0.67),
             (-0.20, 0.98),
             ("leaf", "Piece_Antlers"),
             (
                 "split",
-                (0.72, 0.52),
-                (0.90, 0.44),
-                ("leaf", "Piece_Head"),
+                (0.76, 0.54),
+                (0.0, 1.0),
                 (
                     "split",
-                    (0.62, 0.48),
+                    (0.89, 0.61),
+                    (1.0, 0.0),
+                    ("leaf", "Piece_Muzzle"),
+                    (
+                        "split",
+                        (0.76, 0.61),
+                        (1.0, 0.0),
+                        ("leaf", "Piece_Head"),
+                        ("leaf", "Piece_Neck"),
+                    ),
+                ),
+                (
+                    "split",
+                    (0.64, 0.45),
                     (0.0, 1.0),
                     ("leaf", "Piece_Neck"),
                     ("leaf", "Piece_Heart"),
@@ -758,7 +782,7 @@ SEVEN_PIECE_IBEX_TREE = (
     ),
 )
 
-SIX_PIECE_BOAR_TREE = (
+SEVEN_PIECE_BOAR_TREE = (
     "split",
     (0.50, 0.25),
     (0.0, -1.0),
@@ -769,9 +793,27 @@ SIX_PIECE_BOAR_TREE = (
         (1.0, 0.0),
         (
             "split",
-            (0.67, 0.55),
+            (0.68, 0.55),
             (1.0, 0.0),
-            ("leaf", "Piece_Head"),
+            (
+                "split",
+                (0.80, 0.54),
+                (0.0, 1.0),
+                (
+                    "split",
+                    (0.82, 0.65),
+                    (1.0, 0.0),
+                    ("leaf", "Piece_Snout"),
+                    (
+                        "split",
+                        (0.75, 0.76),
+                        (0.0, 1.0),
+                        ("leaf", "Piece_Crest"),
+                        ("leaf", "Piece_Head"),
+                    ),
+                ),
+                ("leaf", "Piece_Jaw"),
+            ),
             (
                 "split",
                 (0.58, 0.56),
@@ -887,33 +929,33 @@ EIGHT_PIECE_BOSS_TREE = (
     ),
     (
         "split",
-        (0.39, 0.55),
+        (0.42, 0.55),
         (-1.0, 0.0),
         ("leaf", "Piece_ShoulderL"),
         (
             "split",
-            (0.61, 0.55),
+            (0.58, 0.55),
             (1.0, 0.0),
             ("leaf", "Piece_ShoulderR"),
             (
                 "split",
-                (0.50, 0.68),
+                (0.50, 0.70),
                 (0.0, 1.0),
                 (
                     "split",
-                    (0.50, 0.84),
+                    (0.50, 0.83),
                     (0.0, 1.0),
                     ("leaf", "Piece_UpperBack"),
                     ("leaf", "Piece_Head"),
                 ),
                 (
                     "split",
-                    (0.50, 0.59),
+                    (0.50, 0.57),
                     (0.0, 1.0),
                     ("leaf", "Piece_ChestGuard"),
                     (
                         "split",
-                        (0.50, 0.45),
+                        (0.50, 0.46),
                         (0.0, 1.0),
                         ("leaf", "Piece_Heart"),
                         ("leaf", "Piece_Belly"),
@@ -1107,6 +1149,7 @@ if __name__ == "__main__":
         ("cutout_bear_charge_raw.jpg", "cutout_bear_charge.png", 768, "white"),
         ("cutout_bear_maul_raw.jpg", "cutout_bear_maul.png", 768, "white"),
         ("scenery_pine_raw.jpg", "scenery_pine.png", 768, "white"),
+        ("scenery_cedar_raw.jpg", "scenery_cedar.png", 768, "white"),
         ("scenery_stump_bush_raw.jpg", "scenery_stump_bush.png", 512, "white"),
         ("scenery_log_rock_raw.jpg", "scenery_log_rock.png", 512, "white"),
         # Snowy High Mountain biome
@@ -1136,17 +1179,18 @@ if __name__ == "__main__":
         isolate_cutout_png(raw_n, out_n, md, bg_mode=bg_m)
 
     # 2. Export ALL 25 smooth routed-bevel 3D wooden cutout GLBs
-    build_smooth_cutout("cutout_buck.png", "cutout_buck.glb", 1.45, 1.38, 0.028, SEVEN_PIECE_BUCK_TREE)
+    build_smooth_cutout("cutout_buck.png", "cutout_buck.glb", 1.45, 1.38, 0.028, EIGHT_PIECE_BUCK_TREE)
     build_smooth_cutout("cutout_doe.png", "cutout_doe.glb", 1.35, 1.22, 0.028, FIVE_PIECE_DOE_TREE)
     build_smooth_cutout("cutout_squirrel.png", "cutout_squirrel.glb", 0.52, 0.46, 0.024, make_three_piece_tree("Piece_Tail"))
     build_smooth_cutout("cutout_rabbit.png", "cutout_rabbit.glb", 0.54, 0.48, 0.024, make_three_piece_tree("Piece_Hind"))
     build_smooth_cutout("cutout_bear_charge.png", "cutout_bear_charge.glb", 1.55, 1.48, 0.036, EIGHT_PIECE_BOSS_TREE)
     build_smooth_cutout("cutout_bear_maul.png", "cutout_bear_maul.glb", 1.65, 1.75, 0.032, ("leaf", "Piece_Maul"), add_hinge=False)
-    build_smooth_cutout("scenery_pine.png", "scenery_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_Pine"), add_hinge=False, iso=0.30, blur_iters=3)
+    build_smooth_cutout("scenery_pine.png", "scenery_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_Pine"), add_hinge=False, iso=0.32, blur_iters=3)
+    build_smooth_cutout("scenery_cedar.png", "scenery_cedar.glb", 2.85, 4.30, 0.035, ("leaf", "Scenery_Cedar"), add_hinge=False, iso=0.32, blur_iters=3)
     build_smooth_cutout("scenery_stump_bush.png", "scenery_stump_bush.glb", 1.75, 1.05, 0.030, ("leaf", "Scenery_StumpBush"), add_hinge=False)
     build_smooth_cutout("scenery_log_rock.png", "scenery_log_rock.glb", 1.90, 0.85, 0.030, ("leaf", "Scenery_LogRock"), add_hinge=False)
 
-    build_smooth_cutout("cutout_ibex_male.png", "cutout_ibex_male.glb", 1.48, 1.38, 0.028, SEVEN_PIECE_IBEX_TREE)
+    build_smooth_cutout("cutout_ibex_male.png", "cutout_ibex_male.glb", 1.48, 1.38, 0.028, EIGHT_PIECE_IBEX_TREE)
     build_smooth_cutout("cutout_ibex_female.png", "cutout_ibex_female.glb", 1.30, 1.18, 0.028, FIVE_PIECE_DOE_TREE)
     build_smooth_cutout("cutout_hawk.png", "cutout_hawk.glb", 0.78, 0.52, 0.024, make_three_piece_tree("Piece_Wing"), add_hinge=False)
     build_smooth_cutout("cutout_marmot.png", "cutout_marmot.glb", 0.50, 0.54, 0.024, make_three_piece_tree("Piece_Hind"))
@@ -1155,7 +1199,7 @@ if __name__ == "__main__":
     build_smooth_cutout("scenery_snow_pine.png", "scenery_snow_pine.glb", 2.80, 4.40, 0.035, ("leaf", "Scenery_SnowPine"), add_hinge=False, iso=0.30, blur_iters=3)
     build_smooth_cutout("scenery_snow_boulder.png", "scenery_snow_boulder.glb", 1.95, 1.05, 0.032, ("leaf", "Scenery_SnowBoulder"), add_hinge=False)
 
-    build_smooth_cutout("cutout_boar_male.png", "cutout_boar_male.glb", 1.45, 1.05, 0.028, SIX_PIECE_BOAR_TREE)
+    build_smooth_cutout("cutout_boar_male.png", "cutout_boar_male.glb", 1.45, 1.05, 0.028, SEVEN_PIECE_BOAR_TREE)
     build_smooth_cutout("cutout_boar_female.png", "cutout_boar_female.glb", 1.32, 0.96, 0.028, FIVE_PIECE_SOW_TREE)
     build_smooth_cutout("cutout_monkey.png", "cutout_monkey.glb", 0.68, 0.62, 0.024, make_three_piece_tree("Piece_Tail"), add_hinge=False)
     build_smooth_cutout("cutout_snake.png", "cutout_snake.glb", 0.62, 0.58, 0.024, make_three_piece_tree("Piece_Tail"))
@@ -1184,4 +1228,4 @@ if __name__ == "__main__":
     build_gallery_lantern()
     build_trolley_hinge()
 
-    print("All 28 smooth cutout PNGs and 33 Timberline Gallery GLB models generated!")
+    print("All 29 smooth cutout PNGs and 34 Timberline Gallery GLB models generated!")

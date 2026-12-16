@@ -457,8 +457,8 @@ class WoodenCutoutTarget {
       };
     }
 
-    // 3. MALE VITALS (Buck / Male Ibex / Wild Boar Head or Heart): Instant full wood shatter!
-    if (hitPart === 'head' || hitPart === 'heart') {
+    // 3. MALE VITAL HEADSHOT (Head/Eye region only): Instant full wood shatter!
+    if (hitPart === 'head') {
       this.hp = 0;
       this.isAlive = false;
       this._shatterAllRemaining(worldHit, dir, particles, 1.3);
@@ -469,7 +469,7 @@ class WoodenCutoutTarget {
         const totalPts = isLongRange || isFast ? 600 : 500;
         return {
           points: totalPts,
-          bonusText: `GOLDEN VITAL SHATTER! +${totalPts}`,
+          bonusText: `GOLDEN HEADSHOT! +${totalPts}`,
           position: worldHit,
           textColor: '#fde047',
           isKilled: true,
@@ -484,12 +484,9 @@ class WoodenCutoutTarget {
       const bonus = isLongRange || isFast ? 50 : 0;
       const totalPts = 150 + bonus;
 
-      let msg = hitPart === 'heart' ? 'VITAL HEART SHATTER!' : 'VITAL HEAD SHATTER!';
-      msg += ` +${totalPts}`;
-
       return {
         points: totalPts,
-        bonusText: msg,
+        bonusText: `VITAL HEADSHOT! +${totalPts}`,
         position: worldHit,
         textColor: '#4ade80',
         isKilled: true,

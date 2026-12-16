@@ -11,6 +11,20 @@ const AUDIO_FILES = [
   'ambience_temperate',
   'ambience_mountain',
   'ambience_tropical',
+  'temperate_forest',
+  'mountain_forest',
+  'buck_death',
+  'ibex_death',
+  'boar_death',
+  'bunny_death',
+  'hare_death',
+  'frog_death',
+  'hawk_death',
+  'marmot_death',
+  'monkey_death',
+  'snake_death',
+  'bear_death',
+  'gorilla_death',
   'bear_roar',
   'bear_attack',
   'yeti_roar',
@@ -74,7 +88,7 @@ class SoundEngine {
 
     this.ctx = new AudioContextClass();
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.setValueAtTime(0.75, this.ctx.currentTime);
+    this.masterGain.gain.setValueAtTime(0.85, this.ctx.currentTime);
     this.masterGain.connect(this.ctx.destination);
 
     const bufferSize = this.ctx.sampleRate;
@@ -87,10 +101,40 @@ class SoundEngine {
     this._preloadAllAudio();
   }
 
+  _getAmbienceKey(biome = 'temperate') {
+    if (biome === 'jungle') return 'ambience_tropical';
+    if (biome === 'mountain') return 'mountain_forest';
+    return 'temperate_forest';
+  }
+
+  _getAmbienceBuffer(biome = 'temperate') {
+    if (biome === 'jungle') {
+      return this.audioBuffers.get('ambience_tropical') || this.audioBuffers.get('bonus_jungle_sun') || null;
+    }
+    if (biome === 'mountain') {
+      return this.audioBuffers.get('mountain_forest') || this.audioBuffers.get('ambience_mountain') || null;
+    }
+    return this.audioBuffers.get('temperate_forest') || this.audioBuffers.get('ambience_temperate') || null;
+  }
+
   ensureContext() {
     this.init();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.isAmbienceRunning && this.weatherMode === 'none') {
+            if (!this.currentAmbienceSource) {
+              this._startAmbienceTrack(this.activeBiome, 0.55, 0.8);
+            } else if (this.currentAmbienceGain) {
+              const now = this.ctx.currentTime;
+              this.currentAmbienceGain.gain.cancelScheduledValues(now);
+              this.currentAmbienceGain.gain.setValueAtTime(0.55, now);
+            }
+          }
+        })
+        .catch(() => {});
     }
   }
 
@@ -108,10 +152,13 @@ class SoundEngine {
         .then((buf) => this.ctx.decodeAudioData(buf))
         .then((decoded) => {
           this.audioBuffers.set(name, decoded);
-          const expectedKey =
-            this.activeBiome === 'jungle' ? 'ambience_tropical' : `ambience_${this.activeBiome}`;
-          if (name === expectedKey && this.isAmbienceRunning && !this.currentAmbienceSource) {
-            this._startAmbienceTrack(this.activeBiome, 0.24, 1.0);
+          const expectedKey = this._getAmbienceKey(this.activeBiome);
+          if (
+            (name === expectedKey || name === `ambience_${this.activeBiome}`) &&
+            this.isAmbienceRunning &&
+            (!this.currentAmbienceSource || this.proceduralAmbienceActive)
+          ) {
+            this._startAmbienceTrack(this.activeBiome, this.weatherMode === 'none' ? 0.55 : 0.05, 0.8);
           }
         })
         .catch(() => {
@@ -188,15 +235,14 @@ class SoundEngine {
       this.currentAmbienceSource = null;
     }
 
-    this._startAmbienceTrack(biome, 0.24, fadeDuration);
+    this._startAmbienceTrack(biome, this.weatherMode === 'none' ? 0.55 : 0.05, fadeDuration);
   }
 
-  _startAmbienceTrack(biome = 'temperate', targetGain = 0.24, fadeDuration = 1.2) {
+  _startAmbienceTrack(biome = 'temperate', targetGain = 0.55, fadeDuration = 1.0) {
     if (!this.ctx) return;
     this.isAmbienceRunning = true;
 
-    const sampleKey = biome === 'jungle' ? 'ambience_tropical' : `ambience_${biome}`;
-    const buffer = this.audioBuffers.get(sampleKey);
+    const buffer = this._getAmbienceBuffer(biome);
     if (buffer) {
       if (this.proceduralAmbienceActive) {
         try {
@@ -357,9 +403,56 @@ class SoundEngine {
       try {
         this.currentAmbienceGain.gain.cancelScheduledValues(now);
         this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
-        this.currentAmbienceGain.gain.linearRampToValueAtTime(0.24, now + 0.7);
+        this.currentAmbienceGain.gain.linearRampToValueAtTime(0.55, now + 0.7);
       } catch (_) {}
     }
+  }
+
+  playAnimalDeath(kind) {
+    const rate = 0.95 + Math.random() * 0.10;
+    if (kind === 'buck' || kind === 'doe') {
+      return this.playSample('buck_death', { volume: 0.92, playbackRate: rate });
+    }
+    if (kind === 'ibex_male' || kind === 'ibex_female') {
+      return this.playSample('ibex_death', { volume: 0.92, playbackRate: rate });
+    }
+    if (kind === 'boar_male' || kind === 'boar_female') {
+      return this.playSample('boar_death', { volume: 0.92, playbackRate: rate });
+    }
+    if (kind === 'rabbit') {
+      return this.playSample('bunny_death', { volume: 0.88, playbackRate: rate });
+    }
+    if (kind === 'squirrel') {
+      return this.playSample('bunny_death', { volume: 0.82, playbackRate: 1.32 + Math.random() * 0.10 });
+    }
+    if (kind === 'snow_hare') {
+      return this.playSample('hare_death', { volume: 0.75, playbackRate: rate });
+    }
+    if (kind === 'frog') {
+      return this.playSample('frog_death', { volume: 0.65, playbackRate: 0.92 + Math.random() * 0.16 });
+    }
+    if (kind === 'hawk') {
+      return this.playSample('hawk_death', { volume: 0.88, playbackRate: rate });
+    }
+    if (kind === 'marmot') {
+      return this.playSample('marmot_death', { volume: 0.88, playbackRate: rate });
+    }
+    if (kind === 'monkey') {
+      return this.playSample('monkey_death', { volume: 0.90, playbackRate: rate });
+    }
+    if (kind === 'snake') {
+      return this.playSample('snake_death', { volume: 0.90, playbackRate: rate });
+    }
+    if (kind === 'bear') {
+      return this.playSample('bear_death', { volume: 1.0, playbackRate: rate });
+    }
+    if (kind === 'yeti') {
+      return this.playSample('bear_death', { volume: 1.0, playbackRate: 0.78 + Math.random() * 0.06 });
+    }
+    if (kind === 'gorilla') {
+      return this.playSample('gorilla_death', { volume: 1.0, playbackRate: rate });
+    }
+    return false;
   }
 
   playCorkPop() {

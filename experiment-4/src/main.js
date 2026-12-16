@@ -687,7 +687,7 @@ function startBossAttack(bossKind = 'bear') {
       : activeBossKind === 'yeti'
         ? 'YETI ATTACK!'
         : 'GRIZZLY ATTACK!';
-  const statusText = 'DEFEND YOUR LANE! 6 HEAD/HEART SHOTS • BREACH = -400 PTS!';
+  const statusText = 'DEFEND YOUR LANE! 9 HEAD/HEART SHOTS • BREACH = -400 PTS!';
   scoreboard.setData({
     round: hdr,
     scores: playerScores,
@@ -966,6 +966,7 @@ function executeFx(fx) {
     if (isSwarm) sound.playWoodCrack();
     else sound.playWoodShatter();
     sound.playWoodClatter();
+    sound.playAnimalDeath(fx.kind);
     if (fx.kind === 'doe' || fx.kind === 'ibex_female' || fx.kind === 'boar_female') {
       sound.playPenaltyBuzzer();
     } else if (fx.isGolden || fx.sound === 'gold_win') {
@@ -1254,9 +1255,24 @@ network.onStatusChange = (msg) => {
 };
 
 // --- Biome Picker & Lobby Buttons ---
-if (btnBiomeForest) btnBiomeForest.addEventListener('click', () => selectStartBiome('temperate'));
-if (btnBiomeMountain) btnBiomeMountain.addEventListener('click', () => selectStartBiome('mountain'));
-if (btnBiomeJungle) btnBiomeJungle.addEventListener('click', () => selectStartBiome('jungle'));
+if (btnBiomeForest) {
+  btnBiomeForest.addEventListener('click', () => {
+    sound.ensureContext();
+    selectStartBiome('temperate');
+  });
+}
+if (btnBiomeMountain) {
+  btnBiomeMountain.addEventListener('click', () => {
+    sound.ensureContext();
+    selectStartBiome('mountain');
+  });
+}
+if (btnBiomeJungle) {
+  btnBiomeJungle.addEventListener('click', () => {
+    sound.ensureContext();
+    selectStartBiome('jungle');
+  });
+}
 
 btnSolo.addEventListener('click', () => {
   btnSolo.classList.add('active');
@@ -1475,6 +1491,7 @@ async function checkXRSupport() {
 }
 
 async function startXRSession(mode = 'immersive-ar') {
+  sound.ensureContext();
   if (!navigator.xr) return;
   try {
     const session = await navigator.xr.requestSession(mode, {

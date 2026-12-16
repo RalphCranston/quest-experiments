@@ -283,26 +283,8 @@ export class VintagePistol {
     let hitPoint = this._tmpHitFallback.copy(rayOrigin).addScaledVector(rayDir, 20.0).clone();
 
     if (intersects.length > 0) {
-      let chosenHit = intersects[0];
-      let chosenData = meshToData.get(chosenHit.object);
-
-      if (chosenData && chosenData.animal && chosenData.part === 'body' && !chosenData.animal.isBoss) {
-        for (let i = 1; i < intersects.length; i++) {
-          const nextHit = intersects[i];
-          if (nextHit.distance - chosenHit.distance > 0.35) break;
-          const nextData = meshToData.get(nextHit.object);
-          if (
-            nextData &&
-            nextData.animal === chosenData.animal &&
-            (nextData.part === 'heart' || nextData.part === 'head')
-          ) {
-            chosenHit = nextHit;
-            chosenData = nextData;
-            break;
-          }
-        }
-      }
-
+      const chosenHit = intersects[0];
+      const chosenData = meshToData.get(chosenHit.object);
       hitPoint = chosenHit.point;
 
       if (chosenData) {
