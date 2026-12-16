@@ -197,6 +197,11 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
     if bg_mode == "chroma_green":
         g = rgb[:, :, 1]
         is_bg_candidate = (g > 0.45) & ((g - rgb[:, :, 0]) > 0.14) & ((g - rgb[:, :, 2]) > 0.14)
+    elif bg_mode == "chroma_magenta":
+        r = rgb[:, :, 0]
+        g = rgb[:, :, 1]
+        b = rgb[:, :, 2]
+        is_bg_candidate = (r > 0.48) & (b > 0.48) & ((r - g) > 0.16) & ((b - g) > 0.16)
     elif bg_mode == "white_snow":
         is_bg_candidate = (cmin > 0.88) & (diff < 0.08)
     else:
@@ -220,20 +225,23 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
             visited[y, w - 1] = True
             q.append((y, w - 1))
 
-    while q:
-        cy, cx = q.popleft()
-        if cy > 0 and not visited[cy - 1, cx] and is_bg_candidate[cy - 1, cx]:
-            visited[cy - 1, cx] = True
-            q.append((cy - 1, cx))
-        if cy + 1 < h and not visited[cy + 1, cx] and is_bg_candidate[cy + 1, cx]:
-            visited[cy + 1, cx] = True
-            q.append((cy + 1, cx))
-        if cx > 0 and not visited[cy, cx - 1] and is_bg_candidate[cy, cx - 1]:
-            visited[cy, cx - 1] = True
-            q.append((cy, cx - 1))
-        if cx + 1 < w and not visited[cy, cx + 1] and is_bg_candidate[cy, cx + 1]:
-            visited[cy, cx + 1] = True
-            q.append((cy, cx + 1))
+    if bg_mode == "chroma_magenta":
+        visited = is_bg_candidate.copy()
+    else:
+        while q:
+            cy, cx = q.popleft()
+            if cy > 0 and not visited[cy - 1, cx] and is_bg_candidate[cy - 1, cx]:
+                visited[cy - 1, cx] = True
+                q.append((cy - 1, cx))
+            if cy + 1 < h and not visited[cy + 1, cx] and is_bg_candidate[cy + 1, cx]:
+                visited[cy + 1, cx] = True
+                q.append((cy + 1, cx))
+            if cx > 0 and not visited[cy, cx - 1] and is_bg_candidate[cy, cx - 1]:
+                visited[cy, cx - 1] = True
+                q.append((cy, cx - 1))
+            if cx + 1 < w and not visited[cy, cx + 1] and is_bg_candidate[cy, cx + 1]:
+                visited[cy, cx + 1] = True
+                q.append((cy, cx + 1))
 
     adj_bg = np.zeros((h, w), dtype=bool)
     adj_bg[1:, :] |= visited[:-1, :]
@@ -252,6 +260,16 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
         green_excess = rgb[:, :, 1] - np.maximum(rgb[:, :, 0], rgb[:, :, 2])
         despill = rim_px & (green_excess > 0.0)
         rgb[:, :, 1] = np.where(despill, np.maximum(rgb[:, :, 0], rgb[:, :, 2]), rgb[:, :, 1])
+    elif bg_mode == "chroma_magenta":
+        adj2 = adj_bg.copy()
+        adj2[1:, :] |= adj_bg[:-1, :]
+        adj2[:-1, :] |= adj_bg[1:, :]
+        adj2[:, 1:] |= adj_bg[:, :-1]
+        adj2[:, :-1] |= adj_bg[:, 1:]
+        rim_px = (~visited) & adj2
+        red_excess = rgb[:, :, 0] - rgb[:, :, 1]
+        despill = rim_px & (red_excess > 0.0)
+        rgb[:, :, 0] = np.where(despill, rgb[:, :, 1], rgb[:, :, 0])
     elif bg_mode == "white":
         # Erode 1px bright pale halo pixels cleanly around dark pine needles/fur
         white_fringe = edge_px & (lum > 0.70) & (sat < 0.20)
@@ -1248,8 +1266,8 @@ if __name__ == "__main__":
         ("cutout_kraken_maul_raw.jpg", "cutout_kraken_maul.png", 768, "white"),
         ("scenery_kelp_raw.jpg", "scenery_kelp.png", 768, "white"),
         ("scenery_coral_raw.jpg", "scenery_coral.png", 512, "white"),
-        ("cutout_jellyfish_raw.jpg", "cutout_jellyfish.png", 512, "chroma_green"),
-        ("cutout_anglerfish_raw.jpg", "cutout_anglerfish.png", 512, "chroma_green"),
+        ("cutout_jellyfish_raw.jpg", "cutout_jellyfish.png", 512, "chroma_magenta"),
+        ("cutout_anglerfish_raw.jpg", "cutout_anglerfish.png", 512, "chroma_magenta"),
     ]
     for raw_n, out_n, md, bg_m in cutout_jobs:
         isolate_cutout_png(raw_n, out_n, md, bg_mode=bg_m)
@@ -1306,8 +1324,8 @@ if __name__ == "__main__":
     build_smooth_cutout("cutout_kraken_maul.png", "cutout_kraken_maul.glb", 1.75, 1.85, 0.032, ("leaf", "Piece_Maul"), add_hinge=False)
     build_smooth_cutout("scenery_kelp.png", "scenery_kelp.glb", 2.85, 4.45, 0.035, ("leaf", "Scenery_Kelp"), add_hinge=False, iso=0.30, blur_iters=3)
     build_smooth_cutout("scenery_coral.png", "scenery_coral.glb", 1.95, 1.10, 0.032, ("leaf", "Scenery_Coral"), add_hinge=False)
-    build_smooth_cutout("cutout_jellyfish.png", "cutout_jellyfish.glb", 0.42, 0.56, 0.020, make_three_piece_tree("Piece_Hind"), add_hinge=False)
-    build_smooth_cutout("cutout_anglerfish.png", "cutout_anglerfish.glb", 0.52, 0.44, 0.022, make_three_piece_tree("Piece_Tail"), add_hinge=False)
+    build_smooth_cutout("cutout_jellyfish.png", "cutout_jellyfish.glb", 0.54, 0.72, 0.018, make_three_piece_tree("Piece_Hind"), add_hinge=False)
+    build_smooth_cutout("cutout_anglerfish.png", "cutout_anglerfish.glb", 0.60, 0.48, 0.020, make_three_piece_tree("Piece_Tail"), add_hinge=False)
 
     # 3. Export 5 weapon & hardware GLBs
     build_vintage_pistol()

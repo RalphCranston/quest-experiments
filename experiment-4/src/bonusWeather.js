@@ -268,12 +268,12 @@ export class BonusWeatherSystem {
   }
 
   _buildAbyssPlankton() {
-    // 280 Instanced drifting phosphorescent plankton flecks (1 draw call)
-    const plankGeom = new THREE.OctahedronGeometry(0.024, 0);
+    // 280 Instanced drifting phosphorescent starry plankton flecks (1 draw call)
+    const plankGeom = new THREE.OctahedronGeometry(0.018, 0);
     const plankMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: 0x7dd3fc,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.90,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -377,24 +377,24 @@ export class BonusWeatherSystem {
       if (this.scene.background?.setHex) this.scene.background.setHex(0x28361c);
     } else if (valid === 'abyss') {
       if (hemiLight) {
-        hemiLight.color.setHex(0x0ea5e9);
+        hemiLight.color.setHex(0x0c4a6e);
         hemiLight.groundColor.setHex(0x020617);
-        hemiLight.intensity = 0.24;
+        hemiLight.intensity = 0.18;
       }
       if (keyLight) {
-        keyLight.color.setHex(0x38bdf8);
-        keyLight.intensity = 0.16;
+        keyLight.color.setHex(0x0284c7);
+        keyLight.intensity = 0.10;
       }
       if (warmFillNear) {
-        warmFillNear.color.setHex(0x06b6d4);
-        warmFillNear.intensity = 0.45;
+        warmFillNear.color.setHex(0x0369a1);
+        warmFillNear.intensity = 0.28;
       }
       if (warmFillFar) {
-        warmFillFar.color.setHex(0x14b8a6);
-        warmFillFar.intensity = 0.45;
+        warmFillFar.color.setHex(0x0369a1);
+        warmFillFar.intensity = 0.28;
       }
-      this.scene.fog = new THREE.FogExp2(0x020914, 0.024);
-      if (this.scene.background?.setHex) this.scene.background.setHex(0x01060f);
+      this.scene.fog = new THREE.FogExp2(0x020c1b, 0.056);
+      if (this.scene.background?.setHex) this.scene.background.setHex(0x010712);
     } else {
       // Restore normal intensities; main.js applyBiomePresentation restores biome colors/fog
       if (hemiLight) hemiLight.intensity = 0.62;

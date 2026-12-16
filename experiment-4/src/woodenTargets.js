@@ -275,63 +275,85 @@ class WoodenCutoutTarget {
 
   _addAbyssBioluminescence() {
     if (!this.cutoutRoot) return;
-    if (this.kind === 'jellyfish') {
-      this.cutoutRoot.traverse((sub) => {
-        if (!sub.isMesh || !sub.material) return;
-        const list = Array.isArray(sub.material) ? sub.material : [sub.material];
-        const glowList = list.map((mat) => {
-          const m = mat.clone();
-          if (m.emissive) {
-            m.emissive.setHex(0x22d3ee);
-            m.emissiveIntensity = 0.78;
-          }
-          this._biolumResources.push(m);
-          return m;
-        });
-        sub.material = Array.isArray(sub.material) ? glowList : glowList[0];
-      });
-      return;
-    }
+    const isJelly = this.kind === 'jellyfish';
+    const isAngler = this.kind === 'anglerfish';
 
-    // Anglerfish: keep silhouette softly glowing indigo-cyan + add bright glowing eye & dangling lure
     this.cutoutRoot.traverse((sub) => {
       if (!sub.isMesh || !sub.material) return;
       const list = Array.isArray(sub.material) ? sub.material : [sub.material];
       const glowList = list.map((mat) => {
         const m = mat.clone();
-        if (m.emissive) {
-          m.emissive.setHex(0x0ea5e9);
-          m.emissiveIntensity = 0.38;
+        const isFront = !m.name || m.name.includes('FrontMat');
+        if (isFront) {
+          if (m.emissive) {
+            m.emissiveMap = m.map || null;
+            m.emissive.setHex(isJelly ? 0xe0f7ff : 0xcfe8ff);
+            m.emissiveIntensity = isJelly ? 1.35 : 0.95;
+          }
+          if (isJelly) {
+            m.transparent = true;
+            m.opacity = 0.90;
+          }
+        } else {
+          // Dark abyssal blue silhouette for WoodBackMat / WoodEdgeMat (no brown edge distraction)
+          m.color.setHex(isJelly ? 0x072642 : 0x051428);
+          if (m.emissive) {
+            m.emissive.setHex(0x000000);
+            m.emissiveIntensity = 0;
+          }
         }
+        m.needsUpdate = true;
         this._biolumResources.push(m);
         return m;
       });
       sub.material = Array.isArray(sub.material) ? glowList : glowList[0];
     });
 
-    const eyeGeom = new THREE.SphereGeometry(0.022, 8, 6);
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    if (!isAngler) return;
+
+    // Subtle crisp eye glint aligned to cutout_anglerfish.png eye center (0.60w x 0.48h)
+    const eyeGeom = new THREE.SphereGeometry(0.012, 8, 6);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe0f7ff });
     this._biolumResources.push(eyeGeom, eyeMat);
     const eyeMesh = new THREE.Mesh(eyeGeom, eyeMat);
-    eyeMesh.position.set(0.11, 0.25, 0.022);
+    eyeMesh.position.set(0.135, 0.293, 0.018);
     this.flipGroup.add(eyeMesh);
 
+    // Glowing lure orb + soft radial halo sprite aligned to cutout_anglerfish.png stalk tip
     this.anglerLurePivot = new THREE.Group();
-    this.anglerLurePivot.position.set(0.13, 0.33, 0.02);
-    const stalkGeom = new THREE.CylinderGeometry(0.004, 0.005, 0.14, 5);
-    stalkGeom.rotateZ(-0.65);
-    const stalkMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
-    const stalkMesh = new THREE.Mesh(stalkGeom, stalkMat);
-    stalkMesh.position.set(0.045, -0.04, 0);
-    this.anglerLurePivot.add(stalkMesh);
+    this.anglerLurePivot.position.set(0.201, 0.446, 0.018);
 
-    const lureGeom = new THREE.SphereGeometry(0.032, 8, 6);
-    const lureMat = new THREE.MeshBasicMaterial({ color: 0xa5f3fc });
-    this._biolumResources.push(stalkGeom, stalkMat, lureGeom, lureMat);
+    const lureGeom = new THREE.SphereGeometry(0.022, 8, 6);
+    const lureMat = new THREE.MeshBasicMaterial({ color: 0xf0f9ff });
+    this._biolumResources.push(lureGeom, lureMat);
     const lureBulb = new THREE.Mesh(lureGeom, lureMat);
     lureBulb.name = 'Angler_Lure_Bulb';
-    lureBulb.position.set(0.095, -0.085, 0.01);
     this.anglerLurePivot.add(lureBulb);
+
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d');
+      const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+      grad.addColorStop(0.0, 'rgba(224, 247, 255, 0.95)');
+      grad.addColorStop(0.4, 'rgba(56, 189, 248, 0.45)');
+      grad.addColorStop(1.0, 'rgba(14, 165, 233, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+      const glowTex = new THREE.CanvasTexture(c);
+      const glowMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this._biolumResources.push(glowTex, glowMat);
+      const halo = new THREE.Sprite(glowMat);
+      halo.scale.set(0.11, 0.11, 1);
+      this.anglerLurePivot.add(halo);
+    }
+
     this.flipGroup.add(this.anglerLurePivot);
   }
 

@@ -102,11 +102,13 @@ export class WoodenStage {
     this.junglePropsGroup = new THREE.Group();
     this.underwaterPropsGroup = new THREE.Group();
     this.underwaterShaftGroup = new THREE.Group();
+    this.underwaterMistGroup = new THREE.Group();
     this.hawkWireGroup = new THREE.Group();
     this.mountainPropsGroup.visible = false;
     this.junglePropsGroup.visible = false;
     this.underwaterPropsGroup.visible = false;
     this.underwaterShaftGroup.visible = false;
+    this.underwaterMistGroup.visible = false;
     this.hawkWireGroup.visible = false;
     this.group.add(
       this.temperatePropsGroup,
@@ -114,6 +116,7 @@ export class WoodenStage {
       this.junglePropsGroup,
       this.underwaterPropsGroup,
       this.underwaterShaftGroup,
+      this.underwaterMistGroup,
       this.hawkWireGroup
     );
 
@@ -123,6 +126,9 @@ export class WoodenStage {
     this.jungleScenery = [];
     this.underwaterScenery = [];
     this.coralMaterials = [];
+    this.underwaterMistSprites = [];
+    this.underwaterShaftMat = null;
+    this.underwaterMistMat = null;
     this.temperatePopupSpots = [];
     this.mountainPopupSpots = [];
     this.junglePopupSpots = [];
@@ -133,6 +139,7 @@ export class WoodenStage {
     this._buildIronTracks();
     this._buildOverheadHawkWires();
     this._buildUnderwaterShafts();
+    this._buildUnderwaterMist();
     this._buildWoodenSceneryCutouts();
     this.setBiome('temperate');
   }
@@ -320,15 +327,15 @@ export class WoodenStage {
 
   _buildUnderwaterShafts() {
     const shaftGeom = new THREE.ConeGeometry(1.15, 6.2, 12, 1, true);
-    const shaftMat = new THREE.MeshBasicMaterial({
+    this.underwaterShaftMat = new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
       transparent: true,
-      opacity: 0.10,
+      opacity: 0.12,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const inst = new THREE.InstancedMesh(shaftGeom, shaftMat, 5);
+    const inst = new THREE.InstancedMesh(shaftGeom, this.underwaterShaftMat, 5);
     const dummy = new THREE.Object3D();
     [-4.8, -2.1, 0.4, 2.7, 5.0].forEach((sx, i) => {
       dummy.position.set(sx, 2.95, -5.8 - i * 2.45);
@@ -339,6 +346,49 @@ export class WoodenStage {
     });
     inst.instanceMatrix.needsUpdate = true;
     this.underwaterShaftGroup.add(inst);
+  }
+
+  _buildUnderwaterMist() {
+    let mistTex = null;
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext('2d');
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+      grad.addColorStop(0.0, 'rgba(186, 230, 253, 0.42)');
+      grad.addColorStop(0.45, 'rgba(103, 232, 249, 0.20)');
+      grad.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+      mistTex = new THREE.CanvasTexture(c);
+    }
+
+    this.underwaterMistMat = new THREE.SpriteMaterial({
+      color: 0x38bdf8,
+      map: mistTex,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    });
+
+    for (let i = 0; i < 18; i++) {
+      const sp = new THREE.Sprite(this.underwaterMistMat);
+      const bx = -6.2 + (i % 6) * 2.45 + (Math.random() - 0.5) * 0.8;
+      const by = 0.85 + Math.floor(i / 6) * 1.45 + (Math.random() - 0.5) * 0.35;
+      const bz = -4.2 - (i / 17) * 13.3;
+      const sc = 4.6 + Math.random() * 2.6;
+      sp.position.set(bx, by, bz);
+      sp.scale.set(sc * 1.25, sc * 0.72, 1);
+      this.underwaterMistGroup.add(sp);
+      this.underwaterMistSprites.push({
+        sprite: sp,
+        baseX: bx,
+        baseY: by,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.22 + Math.random() * 0.16,
+      });
+    }
   }
 
   _buildWoodenSceneryCutouts() {
@@ -516,10 +566,13 @@ export class WoodenStage {
       { x: -2.9, z: -4.4, s: 0.95 },
       { x: 0.1, z: -4.4, s: 0.90 },
       { x: 2.9, z: -4.4, s: 0.95 },
+      { x: -5.0, z: -6.2, s: 1.05 },
+      { x: 5.0, z: -6.2, s: 1.05 },
       { x: -3.2, z: -7.8, s: 1.02 },
       { x: 3.1, z: -7.8, s: 1.00 },
       { x: -0.1, z: -11.5, s: 1.08 },
       { x: -3.6, z: -15.4, s: 1.06 },
+      { x: 0.0, z: -15.8, s: 1.15 },
       { x: 3.6, z: -15.4, s: 1.06 },
     ];
     const coralPlacements = coralConfigs.map((c) => {
@@ -533,19 +586,47 @@ export class WoodenStage {
   }
 
   setCoralBioluminescent(enabled = false) {
+    const isUnder = this.currentBiome === 'underwater';
     for (let i = 0; i < this.coralMaterials.length; i++) {
       const mat = this.coralMaterials[i];
       if (!mat || !mat.emissive) continue;
       if (enabled) {
-        mat.emissive.setHex(0x14b8a6);
-        mat.emissiveIntensity = 0.85;
+        mat.emissiveMap = mat.map || null;
+        mat.emissive.setHex(0xffffff);
+        mat.emissiveIntensity = 1.25;
       } else {
+        mat.emissiveMap = null;
         mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
       }
       mat.needsUpdate = true;
     }
-    this.underwaterShaftGroup.visible = this.currentBiome === 'underwater' && !enabled;
+
+    if (isUnder) {
+      if (enabled) {
+        this.backMat.color.setHex(0x16293d);
+        this.sideMat.color.setHex(0x122234);
+        this.floorMat.color.setHex(0x16293d);
+        this.ceilMat.color.setHex(0x0c1b2a);
+      } else {
+        this.backMat.color.setHex(0xc8f4f9);
+        this.sideMat.color.setHex(0xbef0f5);
+        this.floorMat.color.setHex(0xd8f3f0);
+        this.ceilMat.color.setHex(0xd4f6fb);
+      }
+      this.backMat.needsUpdate = true;
+      this.sideMat.needsUpdate = true;
+      this.floorMat.needsUpdate = true;
+      this.ceilMat.needsUpdate = true;
+
+      if (this.underwaterMistMat) {
+        this.underwaterMistMat.color.setHex(enabled ? 0x072642 : 0x38bdf8);
+        this.underwaterMistMat.opacity = enabled ? 0.18 : 0.16;
+        this.underwaterMistMat.needsUpdate = true;
+      }
+    }
+
+    this.underwaterShaftGroup.visible = isUnder && !enabled;
   }
 
   setBiome(biome = 'temperate') {
@@ -605,13 +686,14 @@ export class WoodenStage {
     this.junglePropsGroup.visible = isJungle;
     this.underwaterPropsGroup.visible = isUnder;
     this.underwaterShaftGroup.visible = isUnder;
+    this.underwaterMistGroup.visible = isUnder;
     this.hawkWireGroup.visible = isMtn || isJungle;
     if (!isUnder) {
       this.setCoralBioluminescent(false);
     }
 
     this.scene.fog = isUnder
-      ? new THREE.FogExp2(0x062c3f, 0.017)
+      ? new THREE.FogExp2(0x0b4f6c, 0.046)
       : isJungle
         ? new THREE.FogExp2(0x111d15, 0.015)
         : isMtn
@@ -647,7 +729,16 @@ export class WoodenStage {
     // Stage walls always opaque strictly behind z <= -1.6
   }
 
-  update() {
-    // Static stage geometry; animated hanging targets live in woodenTargets.js
+  update(elapsedTime = 0) {
+    if (this.currentBiome !== 'underwater') return;
+    for (let i = 0; i < this.underwaterMistSprites.length; i++) {
+      const m = this.underwaterMistSprites[i];
+      const t = elapsedTime * m.speed + m.phase;
+      m.sprite.position.x = m.baseX + Math.sin(t * 1.2) * 0.65;
+      m.sprite.position.y = m.baseY + Math.cos(t * 0.9) * 0.18;
+    }
+    if (this.underwaterShaftMat && this.underwaterShaftGroup.visible) {
+      this.underwaterShaftMat.opacity = 0.105 + Math.sin(elapsedTime * 1.1) * 0.02;
+    }
   }
 }
