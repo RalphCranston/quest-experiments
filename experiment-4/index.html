@@ -64,7 +64,8 @@
         letter-spacing: 0.5px;
         color: #a89984;
       }
-      .mp-mode-row { display: flex; gap: 6px; }
+      .mp-mode-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .biome-row .mode-btn { flex: 1 1 calc(50% - 4px); }
       .mode-btn {
         flex: 1;
         padding: 8px 6px;
@@ -168,16 +169,17 @@
     <div id="hud">
       <div class="hud-title">Timberline Shooting Gallery</div>
       <div class="instructions">
-        • <b>3 Halls:</b> Forest (Bucks, Rabbits, Grizzly), Mountains (Ibex, Hawks, Yeti), Jungle (Boars, Monkeys, <b>Gorilla</b>)!<br />
-        • <b>Golden Animal:</b> 1 bright gold quarry appears per round (<b>+500/+600</b>)! Aim <b>Head/Eye</b> for instant kill.<br />
-        • <b>Weather Uzi Bonus Rounds:</b> Hold trigger to spray <b>Rainstorm Frogs</b>, <b>Blizzard White Hares</b>, or <b>Sunny Blue Morpho Butterflies</b>! Boss = 9 vital shots (-400 breach).
+        • <b>4 Halls:</b> Forest (Bucks, Rabbits, Grizzly), Mountains (Ibex, Hawks, Yeti), Jungle (Boars, Monkeys, Gorilla), <b>Underwater Reef</b> (Sharks, Dolphins, Crabs, Eels, Barracuda, <b>Kraken</b>)!<br />
+        • <b>Metal 5-Bulb Bosses:</b> Armor plates deflect bullets — shoot all <b>5 lit bulbs</b> (head, 2 arms, 2 torso) to drop your lane's boss (+500, breach = -400)!<br />
+        • <b>Abyssal &amp; Weather Uzi Bonus:</b> Hold trigger for Rainstorm Frogs, Blizzard Hares, Sunny Butterflies, or <b>Glowing Jellyfish &amp; Anglerfish</b>!
       </div>
       <div class="mp-section">
         <div class="mp-title">Starting Wooden Hall</div>
-        <div class="mp-mode-row">
+        <div class="mp-mode-row biome-row">
           <button id="btn-biome-forest" class="mode-btn active">Temperate Forest</button>
           <button id="btn-biome-mountain" class="mode-btn">Snowy Mountains</button>
           <button id="btn-biome-jungle" class="mode-btn">Tropical Jungle</button>
+          <button id="btn-biome-underwater" class="mode-btn">Underwater Reef</button>
         </div>
       </div>
       <div class="mp-section">

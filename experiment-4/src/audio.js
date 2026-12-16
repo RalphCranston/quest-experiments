@@ -44,6 +44,16 @@ const AUDIO_FILES = [
   'bonus_blizzard',
   'hare_hop',
   'bonus_jungle_sun',
+  'squirrel_death',
+  'jungle',
+  'bullet_hitting_metal',
+  'light_bulb_explode',
+  'underwater_gunshot',
+  'underwater_ambience',
+  'underwater_wood_crack',
+  'underwater_explosion',
+  'shark_death',
+  'underwater_kraken',
 ];
 
 class SoundEngine {
@@ -102,14 +112,23 @@ class SoundEngine {
   }
 
   _getAmbienceKey(biome = 'temperate') {
-    if (biome === 'jungle') return 'ambience_tropical';
+    if (biome === 'underwater') return 'underwater_ambience';
+    if (biome === 'jungle') return 'jungle';
     if (biome === 'mountain') return 'mountain_forest';
     return 'temperate_forest';
   }
 
   _getAmbienceBuffer(biome = 'temperate') {
+    if (biome === 'underwater') {
+      return this.audioBuffers.get('underwater_ambience') || null;
+    }
     if (biome === 'jungle') {
-      return this.audioBuffers.get('ambience_tropical') || this.audioBuffers.get('bonus_jungle_sun') || null;
+      return (
+        this.audioBuffers.get('jungle') ||
+        this.audioBuffers.get('ambience_tropical') ||
+        this.audioBuffers.get('bonus_jungle_sun') ||
+        null
+      );
     }
     if (biome === 'mountain') {
       return this.audioBuffers.get('mountain_forest') || this.audioBuffers.get('ambience_mountain') || null;
@@ -206,7 +225,7 @@ class SoundEngine {
   }
 
   setBiomeAmbience(biome = 'temperate') {
-    if (biome !== 'mountain' && biome !== 'jungle') biome = 'temperate';
+    if (biome !== 'mountain' && biome !== 'jungle' && biome !== 'underwater') biome = 'temperate';
     const prev = this.activeBiome;
     this.activeBiome = biome;
     this.ensureContext();
@@ -281,12 +300,20 @@ class SoundEngine {
 
   // --- Gameplay Sound Effects ---
   playPistolShot() {
+    if (this.activeBiome === 'underwater') {
+      const rate = 0.95 + Math.random() * 0.10;
+      if (this.playSample('underwater_gunshot', { volume: 0.95, playbackRate: rate })) return;
+    }
     const rate = 0.96 + Math.random() * 0.08;
     if (this.playSample('pistol_shot', { volume: 0.92, playbackRate: rate })) return;
     this._synthPistolShot();
   }
 
   playUziShot() {
+    if (this.activeBiome === 'underwater') {
+      const rate = 1.24 + Math.random() * 0.16;
+      if (this.playSample('underwater_gunshot', { volume: 0.62, playbackRate: rate })) return;
+    }
     const rate = 1.32 + Math.random() * 0.16;
     if (this.playSample('pistol_shot', { volume: 0.56, playbackRate: rate })) return;
     this._synthUziShot();
@@ -321,6 +348,19 @@ class SoundEngine {
 
     this.stopWeatherAudio(true);
     this.weatherMode = mode;
+    if (mode === 'abyss') {
+      if (!this.currentAmbienceSource) {
+        this._startAmbienceTrack('underwater', 0.48, 0.8);
+      } else if (this.currentAmbienceGain) {
+        const now = this.ctx.currentTime;
+        try {
+          this.currentAmbienceGain.gain.cancelScheduledValues(now);
+          this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
+          this.currentAmbienceGain.gain.linearRampToValueAtTime(0.48, now + 0.6);
+        } catch (_) {}
+      }
+      return;
+    }
     if (mode !== 'storm' && mode !== 'blizzard' && mode !== 'sunsteam') {
       this.weatherMode = 'none';
       return;
@@ -423,7 +463,16 @@ class SoundEngine {
       return this.playSample('bunny_death', { volume: 0.88, playbackRate: rate });
     }
     if (kind === 'squirrel') {
-      return this.playSample('bunny_death', { volume: 0.82, playbackRate: 1.32 + Math.random() * 0.10 });
+      return this.playSample('squirrel_death', { volume: 0.90, playbackRate: rate });
+    }
+    if (kind === 'shark') {
+      return this.playSample('shark_death', { volume: 0.96, playbackRate: rate });
+    }
+    if (kind === 'kraken') {
+      return this.playSample('underwater_kraken', { volume: 1.0, playbackRate: 0.92 + Math.random() * 0.08 });
+    }
+    if (kind === 'crab' || kind === 'eel' || kind === 'barracuda' || kind === 'jellyfish' || kind === 'anglerfish') {
+      return this.playSample('underwater_wood_crack', { volume: 0.82, playbackRate: 1.05 + Math.random() * 0.25 });
     }
     if (kind === 'snow_hare') {
       return this.playSample('hare_death', { volume: 0.75, playbackRate: rate });
@@ -461,14 +510,38 @@ class SoundEngine {
 
   playWoodCrack() {
     const rate = 0.94 + Math.random() * 0.14;
+    if (this.activeBiome === 'underwater') {
+      if (this.playSample('underwater_wood_crack', { volume: 0.95, playbackRate: rate })) return;
+    }
     if (this.playSample('wood_crack', { volume: 0.95, playbackRate: rate })) return;
     this._synthWoodCrack();
   }
 
   playWoodShatter() {
     const rate = 0.95 + Math.random() * 0.10;
+    if (this.activeBiome === 'underwater') {
+      if (this.playSample('underwater_wood_crack', { volume: 1.0, playbackRate: rate * 0.94 })) return;
+    }
     if (this.playSample('wood_shatter', { volume: 1.0, playbackRate: rate })) return;
     this._synthWoodShatter();
+  }
+
+  playMetalHit() {
+    const rate = 0.92 + Math.random() * 0.16;
+    if (this.playSample('bullet_hitting_metal', { volume: 0.92, playbackRate: rate })) return;
+    this._synthTone(1480, 0.09, 0.22);
+  }
+
+  playBulbExplode() {
+    const rate = 0.94 + Math.random() * 0.12;
+    if (this.playSample('light_bulb_explode', { volume: 0.95, playbackRate: rate })) return;
+    this._synthWoodShatter();
+  }
+
+  playUnderwaterExplosion() {
+    const rate = 0.94 + Math.random() * 0.12;
+    if (this.playSample('underwater_explosion', { volume: 1.0, playbackRate: rate })) return;
+    this._synthBearRoar();
   }
 
   playWoodClatter() {
@@ -566,15 +639,27 @@ class SoundEngine {
     this._synthTone(1318.5, 0.65, 0.35);
   }
 
+  playKrakenRoar() {
+    if (this.playSample('underwater_kraken', { volume: 1.0 })) return;
+    this._synthBearRoar();
+  }
+
+  playKrakenAttack() {
+    if (this.playSample('underwater_kraken', { volume: 1.08, playbackRate: 0.88 })) return;
+    this._synthBearRoar();
+  }
+
   playBossRoar(kind = 'bear') {
     if (kind === 'yeti') this.playYetiRoar();
     else if (kind === 'gorilla') this.playGorillaRoar();
+    else if (kind === 'kraken') this.playKrakenRoar();
     else this.playBearRoar();
   }
 
   playBossAttack(kind = 'bear') {
     if (kind === 'yeti') this.playYetiAttack();
     else if (kind === 'gorilla') this.playGorillaAttack();
+    else if (kind === 'kraken') this.playKrakenAttack();
     else this.playBearAttack();
   }
 

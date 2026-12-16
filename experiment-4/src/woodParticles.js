@@ -6,6 +6,8 @@ const MAX_CHUNKS = 60;
 const MAX_SPLINTERS = 200;
 const MAX_CHIPS = 80;
 const MAX_SAWDUST = 40;
+const MAX_SPARKS = 140;
+const MAX_GLASS = 140;
 
 /**
  * WoodParticleManager:
@@ -20,6 +22,8 @@ export class WoodParticleManager {
     this.chunks = [];
     this.splinters = [];
     this.chips = [];
+    this.sparks = [];
+    this.glassShards = [];
     this.sawdustPuffs = [];
     this.scorePopups = [];
 
@@ -49,6 +53,36 @@ export class WoodParticleManager {
     this.chipInst.frustumCulled = false;
     this.chipInst.count = 0;
     this.scene.add(this.chipInst);
+
+    // 2b. Instanced bright metal ricochet sparks (additive golden-amber streaks)
+    const sparkGeom = new THREE.BoxGeometry(0.012, 0.012, 0.085);
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    this.sparkInst = new THREE.InstancedMesh(sparkGeom, sparkMat, MAX_SPARKS);
+    this.sparkInst.frustumCulled = false;
+    this.sparkInst.count = 0;
+    this.scene.add(this.sparkInst);
+
+    // 2c. Instanced shattering glass bulb shards
+    const glassGeom = new THREE.OctahedronGeometry(0.022, 0);
+    const glassMat = new THREE.MeshPhongMaterial({
+      color: 0xe0f2fe,
+      emissive: 0xbae6fd,
+      emissiveIntensity: 0.55,
+      shininess: 140,
+      specular: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+    });
+    this.glassInst = new THREE.InstancedMesh(glassGeom, glassMat, MAX_GLASS);
+    this.glassInst.frustumCulled = false;
+    this.glassInst.count = 0;
+    this.scene.add(this.glassInst);
 
     // 3. Sawdust radial puff texture
     this.sawdustTex = null;
@@ -185,16 +219,78 @@ export class WoodParticleManager {
       sprite.scale.setScalar(0.18 + Math.random() * 0.12);
       this.scene.add(sprite);
 
-      this.sawdustPuffs.push({
-        sprite,
+    this.sawdustPuffs.push({
+      sprite,
+      vel: new THREE.Vector3(
+        (Math.random() - 0.5) * 0.7,
+        0.25 + Math.random() * 0.45,
+        (Math.random() - 0.5) * 0.6
+      ),
+      baseScale: sprite.scale.x,
+      life: 0,
+      maxLife: 0.55 + Math.random() * 0.3,
+    });
+  }
+}
+
+  /**
+   * Bright ricochet sparks when bullets clang off metal boss plating
+   */
+  spawnMetalSparks(hitPoint, bulletDir = null, count = 20) {
+    const dir = bulletDir ? bulletDir.clone().normalize().negate() : new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i < count; i++) {
+      if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
+      const speed = 4.2 + Math.random() * 5.2;
+      this.sparks.push({
+        pos: hitPoint.clone(),
         vel: new THREE.Vector3(
-          (Math.random() - 0.5) * 0.7,
-          0.25 + Math.random() * 0.45,
-          (Math.random() - 0.5) * 0.6
+          dir.x * speed * 0.55 + (Math.random() - 0.5) * 5.0,
+          Math.random() * 3.8 + 0.8,
+          dir.z * speed * 0.55 + (Math.random() - 0.5) * 4.5
         ),
-        baseScale: sprite.scale.x,
+        rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6),
+        spin: new THREE.Vector3(
+          (Math.random() - 0.5) * 24,
+          (Math.random() - 0.5) * 24,
+          (Math.random() - 0.5) * 24
+        ),
+        scale: 0.7 + Math.random() * 0.9,
         life: 0,
-        maxLife: 0.55 + Math.random() * 0.3,
+        maxLife: 0.34 + Math.random() * 0.22,
+      });
+    }
+  }
+
+  /**
+   * Sparkling glass shard burst when a boss light bulb shatters
+   */
+  spawnGlassShatter(hitPoint, bulletDir = null, count = 26) {
+    const dir = bulletDir ? bulletDir.clone().normalize() : new THREE.Vector3(0, 0, -1);
+    for (let i = 0; i < count; i++) {
+      if (this.glassShards.length >= MAX_GLASS) this.glassShards.shift();
+      const speed = 2.6 + Math.random() * 3.8;
+      this.glassShards.push({
+        pos: hitPoint.clone().add(
+          new THREE.Vector3(
+            (Math.random() - 0.5) * 0.06,
+            (Math.random() - 0.5) * 0.06,
+            (Math.random() - 0.5) * 0.04
+          )
+        ),
+        vel: new THREE.Vector3(
+          dir.x * speed * 0.4 + (Math.random() - 0.5) * 4.2,
+          Math.random() * 3.4 + 0.8,
+          dir.z * speed * 0.4 + (Math.random() - 0.5) * 3.8
+        ),
+        rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6),
+        spin: new THREE.Vector3(
+          (Math.random() - 0.5) * 22,
+          (Math.random() - 0.5) * 22,
+          (Math.random() - 0.5) * 22
+        ),
+        scale: 0.65 + Math.random() * 0.85,
+        life: 0,
+        maxLife: 0.75 + Math.random() * 0.4,
       });
     }
   }
@@ -353,6 +449,34 @@ export class WoodParticleManager {
     }
     this.chipInst.instanceMatrix.needsUpdate = true;
 
+    // 3b. Instanced Metal Sparks
+    this._stepDebrisList(this.sparks, dt, 0.012, 0.52);
+    this.sparkInst.count = this.sparks.length;
+    for (let i = 0; i < this.sparks.length; i++) {
+      const spk = this.sparks[i];
+      const fade = Math.max(0.01, 1.0 - spk.life / spk.maxLife);
+      dummy.position.copy(spk.pos);
+      dummy.rotation.copy(spk.rot);
+      dummy.scale.set(spk.scale * fade, spk.scale * fade, spk.scale * (0.6 + fade * 0.8));
+      dummy.updateMatrix();
+      this.sparkInst.setMatrixAt(i, dummy.matrix);
+    }
+    this.sparkInst.instanceMatrix.needsUpdate = true;
+
+    // 3c. Instanced Glass Bulb Shards
+    this._stepDebrisList(this.glassShards, dt, 0.016, 0.38);
+    this.glassInst.count = this.glassShards.length;
+    for (let i = 0; i < this.glassShards.length; i++) {
+      const g = this.glassShards[i];
+      const fade = g.life > g.maxLife * 0.7 ? Math.max(0.01, 1.0 - (g.life - g.maxLife * 0.7) / (g.maxLife * 0.3)) : 1.0;
+      dummy.position.copy(g.pos);
+      dummy.rotation.copy(g.rot);
+      dummy.scale.setScalar(g.scale * fade);
+      dummy.updateMatrix();
+      this.glassInst.setMatrixAt(i, dummy.matrix);
+    }
+    this.glassInst.instanceMatrix.needsUpdate = true;
+
     // 4. Sawdust Puffs
     for (let i = this.sawdustPuffs.length - 1; i >= 0; i--) {
       const sd = this.sawdustPuffs[i];
@@ -394,8 +518,12 @@ export class WoodParticleManager {
     this.chunks = [];
     this.splinters = [];
     this.chips = [];
+    this.sparks = [];
+    this.glassShards = [];
     this.splinterInst.count = 0;
     this.chipInst.count = 0;
+    this.sparkInst.count = 0;
+    this.glassInst.count = 0;
 
     this.sawdustPuffs.forEach((sd) => {
       this.scene.remove(sd.sprite);

@@ -100,14 +100,20 @@ export class WoodenStage {
     this.temperatePropsGroup = new THREE.Group();
     this.mountainPropsGroup = new THREE.Group();
     this.junglePropsGroup = new THREE.Group();
+    this.underwaterPropsGroup = new THREE.Group();
+    this.underwaterShaftGroup = new THREE.Group();
     this.hawkWireGroup = new THREE.Group();
     this.mountainPropsGroup.visible = false;
     this.junglePropsGroup.visible = false;
+    this.underwaterPropsGroup.visible = false;
+    this.underwaterShaftGroup.visible = false;
     this.hawkWireGroup.visible = false;
     this.group.add(
       this.temperatePropsGroup,
       this.mountainPropsGroup,
       this.junglePropsGroup,
+      this.underwaterPropsGroup,
+      this.underwaterShaftGroup,
       this.hawkWireGroup
     );
 
@@ -115,14 +121,18 @@ export class WoodenStage {
     this.temperateScenery = [];
     this.mountainScenery = [];
     this.jungleScenery = [];
+    this.underwaterScenery = [];
+    this.coralMaterials = [];
     this.temperatePopupSpots = [];
     this.mountainPopupSpots = [];
     this.junglePopupSpots = [];
+    this.underwaterPopupSpots = [];
 
     this._buildHallShell();
     this._buildTrussesAndLanterns();
     this._buildIronTracks();
     this._buildOverheadHawkWires();
+    this._buildUnderwaterShafts();
     this._buildWoodenSceneryCutouts();
     this.setBiome('temperate');
   }
@@ -308,6 +318,29 @@ export class WoodenStage {
     });
   }
 
+  _buildUnderwaterShafts() {
+    const shaftGeom = new THREE.ConeGeometry(1.15, 6.2, 12, 1, true);
+    const shaftMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.10,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const inst = new THREE.InstancedMesh(shaftGeom, shaftMat, 5);
+    const dummy = new THREE.Object3D();
+    [-4.8, -2.1, 0.4, 2.7, 5.0].forEach((sx, i) => {
+      dummy.position.set(sx, 2.95, -5.8 - i * 2.45);
+      dummy.rotation.set(0.12, 0, 0.24);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    this.underwaterShaftGroup.add(inst);
+  }
+
   _buildWoodenSceneryCutouts() {
     // --- TEMPERATE FOREST SCENERY (Alternating Lush Douglas Fir & Western Red Cedar) ---
     const pineParts = extractParts(getModel('scenery_pine'), [2.4, 4.2, 0.04], 0x264428);
@@ -447,60 +480,143 @@ export class WoodenStage {
       this.junglePropsGroup.add(inst);
       this.jungleScenery.push(inst);
     });
+
+    // --- UNDERWATER REEF SCENERY (Swaying Giant Kelp Forests + Glowing Coral Clusters) ---
+    const kelpParts = extractParts(getModel('scenery_kelp'), [2.4, 4.4, 0.04], 0x115e59);
+    const kelpPlacements = [
+      { x: -6.4, z: -3.9, s: 0.96, ry: 0.16 },
+      { x: 6.4, z: -3.9, s: 0.96, ry: -0.16 },
+      { x: -6.2, z: -7.4, s: 1.04, ry: 0.12 },
+      { x: 6.2, z: -7.4, s: 1.04, ry: -0.12 },
+      { x: -6.1, z: -11.2, s: 1.08, ry: 0.10 },
+      { x: 6.1, z: -11.2, s: 1.08, ry: -0.10 },
+      { x: -6.0, z: -15.2, s: 1.12, ry: 0.08 },
+      { x: 6.0, z: -15.2, s: 1.12, ry: -0.08 },
+      { x: -4.2, z: -18.5, s: 1.15, ry: 0.04 },
+      { x: 4.2, z: -18.5, s: 1.15, ry: -0.04 },
+    ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
+
+    buildInstancedProp(kelpParts, kelpPlacements).forEach((inst) => {
+      this.underwaterPropsGroup.add(inst);
+      this.underwaterScenery.push(inst);
+    });
+
+    // Clone coral materials so bioluminescence emissive glow stays isolated from other biomes
+    const coralRawParts = extractParts(getModel('scenery_coral'), [1.9, 1.05, 0.032], 0xf43f5e);
+    const coralParts = coralRawParts.map((part) => {
+      const clonedMat = part.material && part.material.clone ? part.material.clone() : part.material;
+      if (clonedMat && clonedMat.name && clonedMat.name.includes('FrontMat')) {
+        this.coralMaterials.push(clonedMat);
+      } else if (clonedMat && !this.coralMaterials.length) {
+        this.coralMaterials.push(clonedMat);
+      }
+      return { ...part, material: clonedMat };
+    });
+    const coralConfigs = [
+      { x: -2.9, z: -4.4, s: 0.95 },
+      { x: 0.1, z: -4.4, s: 0.90 },
+      { x: 2.9, z: -4.4, s: 0.95 },
+      { x: -3.2, z: -7.8, s: 1.02 },
+      { x: 3.1, z: -7.8, s: 1.00 },
+      { x: -0.1, z: -11.5, s: 1.08 },
+      { x: -3.6, z: -15.4, s: 1.06 },
+      { x: 3.6, z: -15.4, s: 1.06 },
+    ];
+    const coralPlacements = coralConfigs.map((c) => {
+      this.underwaterPopupSpots.push({ x: c.x, z: c.z - 0.35, coverHeight: 0.95 * c.s });
+      return { x: c.x, y: getStageFloorY(c.z), z: c.z, ry: 0, sx: c.s, sy: c.s, sz: 1 };
+    });
+    buildInstancedProp(coralParts, coralPlacements).forEach((inst) => {
+      this.underwaterPropsGroup.add(inst);
+      this.underwaterScenery.push(inst);
+    });
+  }
+
+  setCoralBioluminescent(enabled = false) {
+    for (let i = 0; i < this.coralMaterials.length; i++) {
+      const mat = this.coralMaterials[i];
+      if (!mat || !mat.emissive) continue;
+      if (enabled) {
+        mat.emissive.setHex(0x14b8a6);
+        mat.emissiveIntensity = 0.85;
+      } else {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+      mat.needsUpdate = true;
+    }
+    this.underwaterShaftGroup.visible = this.currentBiome === 'underwater' && !enabled;
   }
 
   setBiome(biome = 'temperate') {
-    this.currentBiome = biome === 'mountain' || biome === 'jungle' ? biome : 'temperate';
+    this.currentBiome =
+      biome === 'mountain' || biome === 'jungle' || biome === 'underwater' ? biome : 'temperate';
     const isMtn = this.currentBiome === 'mountain';
     const isJungle = this.currentBiome === 'jungle';
+    const isUnder = this.currentBiome === 'underwater';
 
-    const backKey = isJungle
-      ? 'wood_backdrop_jungle'
-      : isMtn
-        ? 'wood_backdrop_mountain'
-        : 'wood_backdrop_forest';
-    const sideKey = isJungle
-      ? 'wood_side_wall_jungle'
-      : isMtn
-        ? 'wood_side_wall_mountain'
-        : 'wood_side_wall';
-    const floorKey = isJungle
-      ? 'wood_floor_jungle'
-      : isMtn
-        ? 'wood_floor_mountain'
-        : 'wood_floor_forest';
-    const ceilKey = isJungle
-      ? 'wood_ceiling_jungle'
-      : isMtn
-        ? 'wood_ceiling_mountain'
-        : 'wood_ceiling_forest';
+    const backKey = isUnder
+      ? 'wood_backdrop_underwater'
+      : isJungle
+        ? 'wood_backdrop_jungle'
+        : isMtn
+          ? 'wood_backdrop_mountain'
+          : 'wood_backdrop_forest';
+    const sideKey = isUnder
+      ? 'wood_side_wall_underwater'
+      : isJungle
+        ? 'wood_side_wall_jungle'
+        : isMtn
+          ? 'wood_side_wall_mountain'
+          : 'wood_side_wall';
+    const floorKey = isUnder
+      ? 'wood_floor_underwater'
+      : isJungle
+        ? 'wood_floor_jungle'
+        : isMtn
+          ? 'wood_floor_mountain'
+          : 'wood_floor_forest';
+    const ceilKey = isUnder
+      ? 'wood_ceiling_underwater'
+      : isJungle
+        ? 'wood_ceiling_jungle'
+        : isMtn
+          ? 'wood_ceiling_mountain'
+          : 'wood_ceiling_forest';
 
     this.backMat.map = getTexture(backKey) || null;
-    this.backMat.color.setHex(isJungle ? 0xdbe7d8 : isMtn ? 0xedf2f7 : 0xe6ddd0);
+    this.backMat.color.setHex(isUnder ? 0xc8f4f9 : isJungle ? 0xdbe7d8 : isMtn ? 0xedf2f7 : 0xe6ddd0);
     this.backMat.needsUpdate = true;
 
     this.sideMat.map = getTexture(sideKey) || null;
-    this.sideMat.color.setHex(isJungle ? 0xd2dfd0 : isMtn ? 0xe2e8f0 : 0xd9cfc1);
+    this.sideMat.color.setHex(isUnder ? 0xbef0f5 : isJungle ? 0xd2dfd0 : isMtn ? 0xe2e8f0 : 0xd9cfc1);
     this.sideMat.needsUpdate = true;
 
     this.floorMat.map = getTexture(floorKey) || null;
-    this.floorMat.color.setHex(isJungle ? 0xdce8d6 : isMtn ? 0xeef4f8 : 0xebe5da);
+    this.floorMat.color.setHex(isUnder ? 0xd8f3f0 : isJungle ? 0xdce8d6 : isMtn ? 0xeef4f8 : 0xebe5da);
     this.floorMat.needsUpdate = true;
 
     this.ceilMat.map = getTexture(ceilKey) || null;
-    this.ceilMat.color.setHex(isJungle ? 0xdce8dc : isMtn ? 0xe8f1f8 : 0xede9e0);
+    this.ceilMat.color.setHex(isUnder ? 0xd4f6fb : isJungle ? 0xdce8dc : isMtn ? 0xe8f1f8 : 0xede9e0);
     this.ceilMat.needsUpdate = true;
 
-    this.temperatePropsGroup.visible = !isMtn && !isJungle;
+    this.temperatePropsGroup.visible = !isMtn && !isJungle && !isUnder;
     this.mountainPropsGroup.visible = isMtn;
     this.junglePropsGroup.visible = isJungle;
+    this.underwaterPropsGroup.visible = isUnder;
+    this.underwaterShaftGroup.visible = isUnder;
     this.hawkWireGroup.visible = isMtn || isJungle;
+    if (!isUnder) {
+      this.setCoralBioluminescent(false);
+    }
 
-    this.scene.fog = isJungle
-      ? new THREE.FogExp2(0x111d15, 0.015)
-      : isMtn
-        ? new THREE.FogExp2(0x1b242f, 0.014)
-        : new THREE.FogExp2(0x1a130d, 0.015);
+    this.scene.fog = isUnder
+      ? new THREE.FogExp2(0x062c3f, 0.017)
+      : isJungle
+        ? new THREE.FogExp2(0x111d15, 0.015)
+        : isMtn
+          ? new THREE.FogExp2(0x1b242f, 0.014)
+          : new THREE.FogExp2(0x1a130d, 0.015);
   }
 
   getSceneryMeshes() {
@@ -508,7 +624,9 @@ export class WoodenStage {
       this._cachedTemperateScenery = [...this.shellMeshes, ...this.temperateScenery];
       this._cachedMountainScenery = [...this.shellMeshes, ...this.mountainScenery];
       this._cachedJungleScenery = [...this.shellMeshes, ...this.jungleScenery];
+      this._cachedUnderwaterScenery = [...this.shellMeshes, ...this.underwaterScenery];
     }
+    if (this.currentBiome === 'underwater') return this._cachedUnderwaterScenery;
     if (this.currentBiome === 'jungle') return this._cachedJungleScenery;
     return this.currentBiome === 'mountain'
       ? this._cachedMountainScenery
@@ -520,6 +638,7 @@ export class WoodenStage {
   }
 
   getPopupSpots() {
+    if (this.currentBiome === 'underwater') return this.underwaterPopupSpots;
     if (this.currentBiome === 'jungle') return this.junglePopupSpots;
     return this.currentBiome === 'mountain' ? this.mountainPopupSpots : this.temperatePopupSpots;
   }

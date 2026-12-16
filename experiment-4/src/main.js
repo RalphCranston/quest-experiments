@@ -19,9 +19,22 @@ import {
   WoodenFrog,
   WoodenSnowHare,
   WoodenButterfly,
+  WoodenShark,
+  WoodenDolphin,
+  WoodenCrab,
+  WoodenEel,
+  WoodenBarracuda,
+  WoodenJellyfish,
+  WoodenAnglerfish,
 } from './woodenTargets.js';
 import { BonusWeatherSystem } from './bonusWeather.js';
-import { WoodenBear, WoodenYeti, WoodenGorilla, BearMaulScare } from './woodenBear.js';
+import {
+  WoodenBear,
+  WoodenYeti,
+  WoodenGorilla,
+  WoodenKraken,
+  BearMaulScare,
+} from './woodenBear.js';
 import { NetworkManager, PLAYER_CONFIGS } from './network.js';
 
 const statusEl = document.getElementById('status');
@@ -32,6 +45,7 @@ const crosshairEl = document.getElementById('crosshair');
 const btnBiomeForest = document.getElementById('btn-biome-forest');
 const btnBiomeMountain = document.getElementById('btn-biome-mountain');
 const btnBiomeJungle = document.getElementById('btn-biome-jungle');
+const btnBiomeUnderwater = document.getElementById('btn-biome-underwater');
 
 const btnSolo = document.getElementById('btn-solo');
 const btnHost = document.getElementById('btn-host');
@@ -201,18 +215,28 @@ let autoFireTimer = 0;
 const UZI_FIRE_INTERVAL = 0.085;
 
 function syncBonusModePresentation(state) {
-  const isBonus = state === 'BONUS_1' || state === 'BONUS_2' || state === 'BONUS_3';
+  const isBonus =
+    state === 'BONUS_1' || state === 'BONUS_2' || state === 'BONUS_3' || state === 'BONUS_4';
   if (!isBonus) {
     isTriggerHeld = false;
     if (pistol) pistol.setWeaponMode('pistol');
     if (bonusWeather) bonusWeather.setMode('none');
+    if (stage) stage.setCoralBioluminescent(false);
     sound.stopWeatherAudio();
     applyBiomePresentation(currentBiome);
     return;
   }
 
-  const weatherMode = state === 'BONUS_1' ? 'storm' : state === 'BONUS_2' ? 'blizzard' : 'sunsteam';
+  const weatherMode =
+    state === 'BONUS_1'
+      ? 'storm'
+      : state === 'BONUS_2'
+        ? 'blizzard'
+        : state === 'BONUS_4'
+          ? 'abyss'
+          : 'sunsteam';
   if (bonusWeather) bonusWeather.setMode(weatherMode);
+  if (stage) stage.setCoralBioluminescent(state === 'BONUS_4');
   sound.startWeatherAudio(weatherMode);
   if (pistol) pistol.setWeaponMode('uzi');
 }
@@ -224,14 +248,23 @@ function getBossLaneX(playerId) {
 }
 
 function applyBiomePresentation(biome) {
-  currentBiome = biome === 'mountain' || biome === 'jungle' ? biome : 'temperate';
+  currentBiome =
+    biome === 'mountain' || biome === 'jungle' || biome === 'underwater' ? biome : 'temperate';
   const isMtn = currentBiome === 'mountain';
   const isJungle = currentBiome === 'jungle';
+  const isUnder = currentBiome === 'underwater';
 
   if (stage) stage.setBiome(currentBiome);
   sound.setBiomeAmbience(currentBiome);
 
-  if (isJungle) {
+  if (isUnder) {
+    hemiLight.color.setHex(0x67e8f9);
+    hemiLight.groundColor.setHex(0x083344);
+    keyLight.color.setHex(0xa5f3fc);
+    warmFillNear.color.setHex(0x2dd4bf);
+    warmFillFar.color.setHex(0x38bdf8);
+    scene.background.setHex(0x041d2c);
+  } else if (isJungle) {
     hemiLight.color.setHex(0xd9f99d);
     hemiLight.groundColor.setHex(0x1a2e1a);
     keyLight.color.setHex(0xfde68a);
@@ -263,28 +296,52 @@ function pickPopupPosition(forCritter = false) {
 function spawnPrimaryAnimal(isMale = Math.random() < 0.65, isGolden = false) {
   const isMtn = currentBiome === 'mountain';
   const isJungle = currentBiome === 'jungle';
-  const isPopup = !isGolden && Math.random() < 0.35;
-  const AnimalClass = isJungle ? WoodenBoar : isMtn ? WoodenIbex : WoodenDeer;
-  const opts = isJungle || isMtn ? { isMale, isGolden } : { isBuck: isMale, isGolden };
+  const isUnder = currentBiome === 'underwater';
+  const isPopup = !isGolden && Math.random() < (isUnder ? 0.25 : 0.35);
 
   let target;
-  if (isPopup) {
-    const spot = pickPopupPosition(false);
-    target = new AnimalClass({
-      ...opts,
-      mode: 'popup',
-      position: new THREE.Vector3(spot.x, 0, spot.z),
-      popupDuration: 3.6 + Math.random() * 1.4,
-    });
+  if (isUnder) {
+    const UnderClass = isMale ? WoodenShark : WoodenDolphin;
+    if (isPopup) {
+      const spot = pickPopupPosition(false);
+      target = new UnderClass({
+        isGolden,
+        mode: 'popup',
+        position: new THREE.Vector3(spot.x, 0, spot.z),
+        popupDuration: 3.6 + Math.random() * 1.4,
+      });
+    } else {
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+      target = new UnderClass({
+        isGolden,
+        mode: 'track',
+        position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
+        dirX,
+      });
+    }
   } else {
-    const dirX = Math.random() < 0.5 ? 1 : -1;
-    const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
-    target = new AnimalClass({
-      ...opts,
-      mode: 'track',
-      position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
-      dirX,
-    });
+    const AnimalClass = isJungle ? WoodenBoar : isMtn ? WoodenIbex : WoodenDeer;
+    const opts = isJungle || isMtn ? { isMale, isGolden } : { isBuck: isMale, isGolden };
+
+    if (isPopup) {
+      const spot = pickPopupPosition(false);
+      target = new AnimalClass({
+        ...opts,
+        mode: 'popup',
+        position: new THREE.Vector3(spot.x, 0, spot.z),
+        popupDuration: 3.6 + Math.random() * 1.4,
+      });
+    } else {
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const laneZ = TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+      target = new AnimalClass({
+        ...opts,
+        mode: 'track',
+        position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
+        dirX,
+      });
+    }
   }
 
   target.networkId = nextEntityId++;
@@ -295,11 +352,13 @@ function spawnPrimaryAnimal(isMale = Math.random() < 0.65, isGolden = false) {
 
 function spawnGoldenAnimal(forceSpecies = null) {
   const pool =
-    currentBiome === 'jungle'
-      ? ['boar_male', 'monkey', 'snake']
-      : currentBiome === 'mountain'
-        ? ['ibex_male', 'hawk', 'marmot']
-        : ['buck', 'squirrel', 'rabbit'];
+    currentBiome === 'underwater'
+      ? ['shark', 'crab', 'eel', 'barracuda']
+      : currentBiome === 'jungle'
+        ? ['boar_male', 'monkey', 'snake']
+        : currentBiome === 'mountain'
+          ? ['ibex_male', 'hawk', 'marmot']
+          : ['buck', 'squirrel', 'rabbit'];
   const species =
     forceSpecies && pool.includes(forceSpecies)
       ? forceSpecies
@@ -335,6 +394,18 @@ function spawnGoldenAnimal(forceSpecies = null) {
   } else if (species === 'monkey') {
     target = new WoodenMonkey({ isGolden: true, mode: 'wire', dirX });
     label = 'MONKEY';
+  } else if (species === 'shark') {
+    target = new WoodenShark({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'SHARK';
+  } else if (species === 'crab') {
+    target = new WoodenCrab({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'CRAB';
+  } else if (species === 'eel') {
+    target = new WoodenEel({ isGolden: true, mode: 'track', position: trackPos, dirX });
+    label = 'EEL';
+  } else if (species === 'barracuda') {
+    target = new WoodenBarracuda({ isGolden: true, mode: 'swim_surface', dirX });
+    label = 'BARRACUDA';
   } else {
     target = new WoodenSnake({ isGolden: true, mode: 'track', position: trackPos, dirX });
     label = 'SNAKE';
@@ -349,11 +420,19 @@ function spawnGoldenAnimal(forceSpecies = null) {
 function spawnCritter(forceKind = null, preferPopup = false) {
   const isMtn = currentBiome === 'mountain';
   const isJungle = currentBiome === 'jungle';
+  const isUnder = currentBiome === 'underwater';
   let chosenKind = forceKind;
   if (!chosenKind) {
-    if (isJungle) chosenKind = Math.random() < 0.5 ? 'monkey' : 'snake';
-    else if (isMtn) chosenKind = Math.random() < 0.5 ? 'hawk' : 'marmot';
-    else chosenKind = Math.random() < 0.5 ? 'squirrel' : 'rabbit';
+    if (isUnder) {
+      const r = Math.random();
+      chosenKind = r < 0.34 ? 'crab' : r < 0.67 ? 'eel' : 'barracuda';
+    } else if (isJungle) {
+      chosenKind = Math.random() < 0.5 ? 'monkey' : 'snake';
+    } else if (isMtn) {
+      chosenKind = Math.random() < 0.5 ? 'hawk' : 'marmot';
+    } else {
+      chosenKind = Math.random() < 0.5 ? 'squirrel' : 'rabbit';
+    }
   }
 
   let critter;
@@ -363,6 +442,29 @@ function spawnCritter(forceKind = null, preferPopup = false) {
   } else if (chosenKind === 'monkey') {
     const dirX = Math.random() < 0.5 ? 1 : -1;
     critter = new WoodenMonkey({ mode: 'wire', dirX });
+  } else if (chosenKind === 'barracuda') {
+    const dirX = Math.random() < 0.5 ? 1 : -1;
+    critter = new WoodenBarracuda({ mode: 'swim_surface', dirX });
+  } else if (chosenKind === 'crab' || chosenKind === 'eel') {
+    const CritterClass = chosenKind === 'crab' ? WoodenCrab : WoodenEel;
+    const isPopup = preferPopup || Math.random() < 0.55;
+    if (isPopup) {
+      const spot = pickPopupPosition(true);
+      critter = new CritterClass({
+        mode: 'popup',
+        position: new THREE.Vector3(spot.x, 0, spot.z),
+        popupDuration: 2.5 + Math.random() * 1.2,
+        yOffset: 0.0,
+      });
+    } else {
+      const dirX = Math.random() < 0.5 ? 1 : -1;
+      const laneZ = TRACK_LANES[Math.floor(Math.random() * 3)];
+      critter = new CritterClass({
+        mode: 'track',
+        position: new THREE.Vector3(dirX > 0 ? -7.25 : 7.25, 0, laneZ),
+        dirX,
+      });
+    }
   } else if (chosenKind === 'snake') {
     const isPopup = preferPopup || Math.random() < 0.65;
     if (isPopup) {
@@ -429,16 +531,41 @@ function spawnCritter(forceKind = null, preferPopup = false) {
   return critter;
 }
 
-function spawnBonusSwarmTarget(bonusNumber = 1) {
+function spawnBonusSwarmTarget(bonusNumber = 1, forceKind = null) {
   let target;
   if (bonusNumber === 1) target = new WoodenFrog();
   else if (bonusNumber === 2) target = new WoodenSnowHare();
-  else target = new WoodenButterfly();
+  else if (bonusNumber === 4) {
+    const useJelly = forceKind ? forceKind === 'jellyfish' : Math.random() < 0.56;
+    target = useJelly ? new WoodenJellyfish() : new WoodenAnglerfish();
+  } else target = new WoodenButterfly();
 
   target.networkId = nextEntityId++;
   scene.add(target.group);
   targets.push(target);
   return target;
+}
+
+function broadcastSyncSnapshot() {
+  if (!network.isHost || !network.isMultiplayer) return;
+  const entitySnapshots = targets.map((a) => ({
+    id: a.networkId,
+    kind: a.kind,
+    isBuck: a.isBuck,
+    isGolden: Boolean(a.isGolden),
+    assignedPlayerId: a.assignedPlayerId,
+    laneCenterX: a.laneCenterX,
+    mode: a.mode,
+    x: a.group.position.x,
+    y: a.group.position.y,
+    z: a.group.position.z,
+    hp: a.hp,
+    maxHp: a.maxHp,
+    bulbMask: a.getBulbMask ? a.getBulbMask() : undefined,
+    isFalling: Boolean(a.isFalling),
+    fallAngle: a.fallAngle || 0,
+  }));
+  network.broadcast({ type: 'sync', entities: entitySnapshots });
 }
 
 function clearAllTargets() {
@@ -458,7 +585,11 @@ function populateIdlePreview() {
   clearAllTargets();
   spawnPrimaryAnimal(true);
   spawnPrimaryAnimal(false);
-  if (currentBiome === 'jungle') {
+  if (currentBiome === 'underwater') {
+    spawnCritter('barracuda');
+    spawnCritter('crab', false);
+    spawnCritter('eel', true);
+  } else if (currentBiome === 'jungle') {
     spawnCritter('monkey');
     spawnCritter('snake', true);
   } else if (currentBiome === 'mountain') {
@@ -471,10 +602,13 @@ function populateIdlePreview() {
 }
 
 function selectStartBiome(biome) {
-  selectedStartBiome = biome === 'mountain' || biome === 'jungle' ? biome : 'temperate';
+  selectedStartBiome =
+    biome === 'mountain' || biome === 'jungle' || biome === 'underwater' ? biome : 'temperate';
   if (btnBiomeForest) btnBiomeForest.classList.toggle('active', selectedStartBiome === 'temperate');
   if (btnBiomeMountain) btnBiomeMountain.classList.toggle('active', selectedStartBiome === 'mountain');
   if (btnBiomeJungle) btnBiomeJungle.classList.toggle('active', selectedStartBiome === 'jungle');
+  if (btnBiomeUnderwater)
+    btnBiomeUnderwater.classList.toggle('active', selectedStartBiome === 'underwater');
 
   if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
     applyBiomePresentation(selectedStartBiome);
@@ -482,11 +616,13 @@ function selectStartBiome(biome) {
       populateIdlePreview();
       if (scoreboard) {
         const hdr =
-          selectedStartBiome === 'jungle'
-            ? 'TROPICAL JUNGLE HALL'
-            : selectedStartBiome === 'mountain'
-              ? 'SNOWY MOUNTAINS HALL'
-              : 'TEMPERATE FOREST HALL';
+          selectedStartBiome === 'underwater'
+            ? 'UNDERWATER REEF HALL'
+            : selectedStartBiome === 'jungle'
+              ? 'TROPICAL JUNGLE HALL'
+              : selectedStartBiome === 'mountain'
+                ? 'SNOWY MOUNTAINS HALL'
+                : 'TEMPERATE FOREST HALL';
         scoreboard.setData({
           round: hdr,
           statusText: 'SHOOT WOODEN BULLSEYE TO START!',
@@ -504,7 +640,9 @@ function startMatch() {
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
 
-  if (selectedStartBiome === 'jungle') {
+  if (selectedStartBiome === 'underwater') {
+    startUnderwaterRound();
+  } else if (selectedStartBiome === 'jungle') {
     startJungleRound();
   } else if (selectedStartBiome === 'mountain') {
     startMountainRound();
@@ -645,15 +783,63 @@ function startJungleRound() {
   });
 }
 
+function startUnderwaterRound() {
+  if (!network.isHost) return;
+  applyBiomePresentation('underwater');
+  gameState = 'ROUND_4';
+  syncBonusModePresentation(gameState);
+  roundTimer = 60.0;
+  lastTickSecond = -1;
+  goldenSpawnedThisRound = false;
+  goldenSpawnThreshold = 18 + Math.random() * 26;
+  clearAllTargets();
+
+  sound.playRoundStart();
+  scoreboard.setTargetVisible(false);
+  const statusText = 'SHARKS +150 (+50 FAR) • REEF CRITTERS +50 • DOLPHINS -150!';
+  scoreboard.setData({
+    round: 'UNDERWATER REEF',
+    scores: playerScores,
+    allPops: playerPops,
+    score: playerScores[network.playerId] || 0,
+    pops: playerPops[network.playerId] || 0,
+    timeLeft: roundTimer,
+    statusText,
+    statusColor: '#22d3ee',
+  });
+
+  spawnPrimaryAnimal(true);
+  spawnPrimaryAnimal(false);
+  spawnPrimaryAnimal(true);
+  spawnCritter('crab', false);
+  spawnCritter('eel', true);
+  spawnCritter('barracuda');
+
+  network.broadcast({
+    type: 'state',
+    gameState,
+    biome: currentBiome,
+    roundTimer,
+    scores: playerScores,
+    pops: playerPops,
+    statusText,
+    statusColor: '#22d3ee',
+    roundHeader: 'UNDERWATER REEF',
+  });
+}
+
 function startBossAttack(bossKind = 'bear') {
   if (!network.isHost) return;
-  activeBossKind = bossKind === 'yeti' || bossKind === 'gorilla' ? bossKind : 'bear';
+  activeBossKind =
+    bossKind === 'yeti' || bossKind === 'gorilla' || bossKind === 'kraken' ? bossKind : 'bear';
   gameState =
-    activeBossKind === 'gorilla'
-      ? 'BOSS_3'
-      : activeBossKind === 'yeti'
-        ? 'BOSS_2'
-        : 'BOSS_1';
+    activeBossKind === 'kraken'
+      ? 'BOSS_4'
+      : activeBossKind === 'gorilla'
+        ? 'BOSS_3'
+        : activeBossKind === 'yeti'
+          ? 'BOSS_2'
+          : 'BOSS_1';
   roundTimer = 0;
   clearAllTargets();
   syncBonusModePresentation(gameState);
@@ -662,11 +848,13 @@ function startBossAttack(bossKind = 'bear') {
   sound.playTrackRumble();
 
   const BossClass =
-    activeBossKind === 'gorilla'
-      ? WoodenGorilla
-      : activeBossKind === 'yeti'
-        ? WoodenYeti
-        : WoodenBear;
+    activeBossKind === 'kraken'
+      ? WoodenKraken
+      : activeBossKind === 'gorilla'
+        ? WoodenGorilla
+        : activeBossKind === 'yeti'
+          ? WoodenYeti
+          : WoodenBear;
 
   network.activePlayers.forEach((pid) => {
     const boss = new BossClass({
@@ -682,12 +870,14 @@ function startBossAttack(bossKind = 'bear') {
 
   scoreboard.setTargetVisible(false);
   const hdr =
-    activeBossKind === 'gorilla'
-      ? 'GORILLA ATTACK!'
-      : activeBossKind === 'yeti'
-        ? 'YETI ATTACK!'
-        : 'GRIZZLY ATTACK!';
-  const statusText = 'DEFEND YOUR LANE! 9 HEAD/HEART SHOTS • BREACH = -400 PTS!';
+    activeBossKind === 'kraken'
+      ? 'KRAKEN ATTACK!'
+      : activeBossKind === 'gorilla'
+        ? 'GORILLA ATTACK!'
+        : activeBossKind === 'yeti'
+          ? 'YETI ATTACK!'
+          : 'GRIZZLY ATTACK!';
+  const statusText = 'SHOOT ALL 5 LIT BULBS ON YOUR BOSS! BREACH = -400 PTS!';
   scoreboard.setData({
     round: hdr,
     scores: playerScores,
@@ -710,11 +900,19 @@ function startBossAttack(bossKind = 'bear') {
     statusColor: '#ef4444',
     roundHeader: hdr,
   });
+  broadcastSyncSnapshot();
 }
 
 function startBonusRound(bonusNumber = 1) {
   if (!network.isHost) return;
-  gameState = bonusNumber === 3 ? 'BONUS_3' : bonusNumber === 2 ? 'BONUS_2' : 'BONUS_1';
+  gameState =
+    bonusNumber === 4
+      ? 'BONUS_4'
+      : bonusNumber === 3
+        ? 'BONUS_3'
+        : bonusNumber === 2
+          ? 'BONUS_2'
+          : 'BONUS_1';
   roundTimer = 20.0;
   lastTickSecond = -1;
   clearAllTargets();
@@ -724,16 +922,21 @@ function startBonusRound(bonusNumber = 1) {
   scoreboard.setTargetVisible(false);
   const isMtn = bonusNumber === 2;
   const isJungle = bonusNumber === 3;
-  const statusText = isJungle
-    ? 'SUNNY STEAM UZI BONUS: SPRAY BLUE MORPHO BUTTERFLIES (+50)!'
-    : isMtn
-      ? 'SNOWSTORM UZI BONUS: SPRAY PEEKING WHITE HARES (+50)!'
-      : 'THUNDERSTORM UZI BONUS: SPRAY HOPPING FROGS (+50)!';
-  const hdr = isJungle
-    ? 'SUNNY UZI SWARM!'
-    : isMtn
-      ? 'BLIZZARD UZI SWARM!'
-      : 'STORMY UZI SWARM!';
+  const isAbyss = bonusNumber === 4;
+  const statusText = isAbyss
+    ? 'BIOLUMINESCENT ABYSS: SPRAY JELLYFISH & ANGLERFISH (+50)!'
+    : isJungle
+      ? 'SUNNY STEAM UZI BONUS: SPRAY BLUE MORPHO BUTTERFLIES (+50)!'
+      : isMtn
+        ? 'SNOWSTORM UZI BONUS: SPRAY PEEKING WHITE HARES (+50)!'
+        : 'THUNDERSTORM UZI BONUS: SPRAY HOPPING FROGS (+50)!';
+  const hdr = isAbyss
+    ? 'ABYSSAL UZI SWARM!'
+    : isJungle
+      ? 'SUNNY UZI SWARM!'
+      : isMtn
+        ? 'BLIZZARD UZI SWARM!'
+        : 'STORMY UZI SWARM!';
   scoreboard.setData({
     round: hdr,
     scores: playerScores,
@@ -745,9 +948,14 @@ function startBonusRound(bonusNumber = 1) {
     statusColor: '#38bdf8',
   });
 
-  const initialCount = isJungle ? 18 : 14;
-  for (let i = 0; i < initialCount; i++) {
-    spawnBonusSwarmTarget(bonusNumber);
+  if (isAbyss) {
+    for (let i = 0; i < 10; i++) spawnBonusSwarmTarget(4, 'jellyfish');
+    for (let i = 0; i < 8; i++) spawnBonusSwarmTarget(4, 'anglerfish');
+  } else {
+    const initialCount = isJungle ? 18 : 14;
+    for (let i = 0; i < initialCount; i++) {
+      spawnBonusSwarmTarget(bonusNumber);
+    }
   }
 
   network.broadcast({
@@ -765,21 +973,27 @@ function startBonusRound(bonusNumber = 1) {
 
 function enterBetweenRounds(nextStage = 'mountain') {
   if (!network.isHost) return;
+  const isUnderNext = nextStage === 'underwater';
   const isJungleNext = nextStage === 'jungle';
-  gameState = isJungleNext ? 'BETWEEN_ROUNDS_2' : 'BETWEEN_ROUNDS_1';
-  syncBonusModePresentation(gameState);
+  gameState = isUnderNext
+    ? 'BETWEEN_ROUNDS_3'
+    : isJungleNext
+      ? 'BETWEEN_ROUNDS_2'
+      : 'BETWEEN_ROUNDS_1';
   roundTimer = 0;
   clearAllTargets();
   syncBonusModePresentation(gameState);
 
   sound.playRoundComplete();
-  const label = isJungleNext ? 'JUNGLE' : 'MOUNTAINS';
+  const label = isUnderNext ? 'REEF' : isJungleNext ? 'JUNGLE' : 'MOUNTAINS';
   scoreboard.setTargetVisible(true, label, 1.5);
-  const hdr = isJungleNext ? 'STAGE 2 CLEAR' : 'STAGE 1 CLEAR';
-  const statusText = isJungleNext
-    ? 'MOUNTAINS CLEARED! SHOOT WOODEN PADDLE FOR TROPICAL JUNGLE!'
-    : 'FOREST CLEARED! SHOOT WOODEN PADDLE FOR SNOWY MOUNTAINS!';
-  const col = isJungleNext ? '#4ade80' : '#7dd3fc';
+  const hdr = isUnderNext ? 'STAGE 3 CLEAR' : isJungleNext ? 'STAGE 2 CLEAR' : 'STAGE 1 CLEAR';
+  const statusText = isUnderNext
+    ? 'JUNGLE CLEARED! SHOOT WOODEN PADDLE FOR UNDERWATER REEF!'
+    : isJungleNext
+      ? 'MOUNTAINS CLEARED! SHOOT WOODEN PADDLE FOR TROPICAL JUNGLE!'
+      : 'FOREST CLEARED! SHOOT WOODEN PADDLE FOR SNOWY MOUNTAINS!';
+  const col = isUnderNext ? '#22d3ee' : isJungleNext ? '#4ade80' : '#7dd3fc';
   scoreboard.setData({
     round: hdr,
     scores: playerScores,
@@ -858,7 +1072,8 @@ function finishMatch() {
 
 function scheduleNextBonusFromBossStage() {
   const bossStage = gameState;
-  const bonusNum = bossStage === 'BOSS_3' ? 3 : bossStage === 'BOSS_2' ? 2 : 1;
+  const bonusNum =
+    bossStage === 'BOSS_4' ? 4 : bossStage === 'BOSS_3' ? 3 : bossStage === 'BOSS_2' ? 2 : 1;
   if (pendingTransitionTimeout !== null) clearTimeout(pendingTransitionTimeout);
   pendingTransitionTimeout = setTimeout(() => {
     pendingTransitionTimeout = null;
@@ -911,6 +1126,8 @@ function handleStartTargetHit() {
     startMountainRound();
   } else if (gameState === 'BETWEEN_ROUNDS_2') {
     startJungleRound();
+  } else if (gameState === 'BETWEEN_ROUNDS_3') {
+    startUnderwaterRound();
   } else if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
     startMatch();
   }
@@ -954,20 +1171,65 @@ function executeFx(fx) {
     return;
   }
 
+  if (fx.fxType === 'metal_hit') {
+    particles.spawnMetalSparks(point, dir, 18);
+    if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#cbd5e1');
+    sound.playMetalHit();
+    return;
+  }
+
+  if (fx.fxType === 'bulb_explode') {
+    particles.spawnGlassShatter(point, dir, 26);
+    if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#38bdf8');
+    sound.playBulbExplode();
+    return;
+  }
+
   if (fx.fxType === 'kill') {
-    const isBoss = fx.kind === 'bear' || fx.kind === 'yeti' || fx.kind === 'gorilla';
-    const isSwarm = fx.kind === 'frog' || fx.kind === 'snow_hare' || fx.kind === 'butterfly';
-    const splinters = isBoss ? 52 : isSwarm ? 12 : 30;
-    const chips = isBoss ? 22 : isSwarm ? 4 : 12;
-    particles.spawnWoodSplinters(point, dir, splinters, chips, isBoss ? 1.35 : isSwarm ? 0.95 : 1.1);
-    particles.spawnSawdustPuff(point, isBoss ? 12 : isSwarm ? 3 : 7);
+    const isBoss =
+      fx.kind === 'bear' ||
+      fx.kind === 'yeti' ||
+      fx.kind === 'gorilla' ||
+      fx.kind === 'kraken';
+    const isSwarm =
+      fx.kind === 'frog' ||
+      fx.kind === 'snow_hare' ||
+      fx.kind === 'butterfly' ||
+      fx.kind === 'jellyfish' ||
+      fx.kind === 'anglerfish' ||
+      fx.kind === 'crab' ||
+      fx.kind === 'eel' ||
+      fx.kind === 'barracuda';
+    const splinters = isBoss ? 14 : isSwarm ? 12 : 30;
+    const chips = isBoss ? 4 : isSwarm ? 4 : 12;
+    if (isBoss) {
+      particles.spawnGlassShatter(point, dir, 36);
+      particles.spawnMetalSparks(point, dir, 24);
+    } else {
+      particles.spawnWoodSplinters(point, dir, splinters, chips, isSwarm ? 0.95 : 1.1);
+      particles.spawnSawdustPuff(point, isSwarm ? 3 : 7);
+    }
     if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#fbbf24');
 
-    if (isSwarm) sound.playWoodCrack();
-    else sound.playWoodShatter();
+    if (isBoss) {
+      sound.playBulbExplode();
+      if (fx.kind === 'kraken') sound.playUnderwaterExplosion();
+    } else if (fx.kind === 'shark') {
+      sound.playUnderwaterExplosion();
+      sound.playWoodShatter();
+    } else if (isSwarm) {
+      sound.playWoodCrack();
+    } else {
+      sound.playWoodShatter();
+    }
     sound.playWoodClatter();
     sound.playAnimalDeath(fx.kind);
-    if (fx.kind === 'doe' || fx.kind === 'ibex_female' || fx.kind === 'boar_female') {
+    if (
+      fx.kind === 'doe' ||
+      fx.kind === 'ibex_female' ||
+      fx.kind === 'boar_female' ||
+      fx.kind === 'dolphin'
+    ) {
       sound.playPenaltyBuzzer();
     } else if (fx.isGolden || fx.sound === 'gold_win') {
       sound.playGoldWin();
@@ -1016,21 +1278,42 @@ function resolveShotAuthoritatively(shot) {
       const popData = animal.pop(shot.part || 'body', hitPt, dir, particles, shot.pieceName || null);
 
       if (popData) {
-        playerScores[shot.playerId] = (playerScores[shot.playerId] || 0) + popData.points;
-        if (popData.isKilled) {
-          playerPops[shot.playerId] = (playerPops[shot.playerId] || 0) + 1;
+        const isBoss =
+          popData.kind === 'bear' ||
+          popData.kind === 'yeti' ||
+          popData.kind === 'gorilla' ||
+          popData.kind === 'kraken';
+
+        if (isBoss && popData.isFatal) {
+          const scorerId = animal.assignedPlayerId || shot.playerId;
+          playerScores[scorerId] = (playerScores[scorerId] || 0) + popData.points;
+          playerPops[scorerId] = (playerPops[scorerId] || 0) + 1;
+        } else {
+          playerScores[shot.playerId] = (playerScores[shot.playerId] || 0) + popData.points;
+          if (popData.isKilled) {
+            playerPops[shot.playerId] = (playerPops[shot.playerId] || 0) + 1;
+          }
         }
 
-        const isBoss =
-          popData.kind === 'bear' || popData.kind === 'yeti' || popData.kind === 'gorilla';
+        const fxType = popData.isKilled
+          ? 'kill'
+          : popData.isMetalClang
+            ? 'metal_hit'
+            : popData.isBulbShot
+              ? 'bulb_explode'
+              : 'wound';
+        const labelPrefix =
+          isBoss && popData.isFatal && animal.assignedPlayerId
+            ? `P${animal.assignedPlayerId} LANE`
+            : cfg.label;
 
         const fxPayload = {
           type: 'fx',
           playerId: shot.playerId,
-          fxType: popData.isKilled ? 'kill' : 'wound',
+          fxType,
           point: [popData.position.x, popData.position.y, popData.position.z],
           direction: shot.direction,
-          text: `${cfg.label}: ${popData.bonusText}`,
+          text: `${labelPrefix}: ${popData.bonusText}`,
           textColor: popData.textColor || cfg.colorCss,
           origin: shot.origin,
           hitPoint: shot.hitPoint,
@@ -1045,13 +1328,32 @@ function resolveShotAuthoritatively(shot) {
         network.broadcast(fxPayload);
 
         if (
-          (gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3') &&
+          (gameState === 'BONUS_1' ||
+            gameState === 'BONUS_2' ||
+            gameState === 'BONUS_3' ||
+            gameState === 'BONUS_4') &&
           popData.isBonus
         ) {
-          const bNum = gameState === 'BONUS_3' ? 3 : gameState === 'BONUS_2' ? 2 : 1;
-          spawnBonusSwarmTarget(bNum);
+          const bNum =
+            gameState === 'BONUS_4'
+              ? 4
+              : gameState === 'BONUS_3'
+                ? 3
+                : gameState === 'BONUS_2'
+                  ? 2
+                  : 1;
+          if (bNum === 4) {
+            const jellies = targets.filter((t) => t.isAlive && t.kind === 'jellyfish').length;
+            const anglers = targets.filter((t) => t.isAlive && t.kind === 'anglerfish').length;
+            spawnBonusSwarmTarget(4, jellies < 10 ? 'jellyfish' : anglers < 8 ? 'anglerfish' : null);
+          } else {
+            spawnBonusSwarmTarget(bNum);
+          }
         } else if (
-          (gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3') &&
+          (gameState === 'ROUND_1' ||
+            gameState === 'ROUND_2' ||
+            gameState === 'ROUND_3' ||
+            gameState === 'ROUND_4') &&
           popData.isBonus
         ) {
           spawnCritter(null, Math.random() < 0.45);
@@ -1062,12 +1364,19 @@ function resolveShotAuthoritatively(shot) {
           if (bIdx !== -1) activeBosses.splice(bIdx, 1);
           if (activeBosses.length === 0) {
             const bossStage = gameState;
-            const bonusNum = bossStage === 'BOSS_3' ? 3 : bossStage === 'BOSS_2' ? 2 : 1;
+            const bonusNum =
+              bossStage === 'BOSS_4'
+                ? 4
+                : bossStage === 'BOSS_3'
+                  ? 3
+                  : bossStage === 'BOSS_2'
+                    ? 2
+                    : 1;
             if (pendingTransitionTimeout !== null) clearTimeout(pendingTransitionTimeout);
             pendingTransitionTimeout = setTimeout(() => {
               pendingTransitionTimeout = null;
               if (gameState === bossStage) startBonusRound(bonusNum);
-            }, 1100);
+            }, 1450);
           }
         }
         return;
@@ -1189,6 +1498,8 @@ network.onStateSnapshot = (snap) => {
           a = new WoodenYeti({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
         } else if (e.kind === 'gorilla') {
           a = new WoodenGorilla({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
+        } else if (e.kind === 'kraken') {
+          a = new WoodenKraken({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
         } else if (e.kind === 'squirrel') {
           a = new WoodenSquirrel({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
         } else if (e.kind === 'rabbit') {
@@ -1207,6 +1518,20 @@ network.onStateSnapshot = (snap) => {
           a = new WoodenSnowHare({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         } else if (e.kind === 'butterfly') {
           a = new WoodenButterfly({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+        } else if (e.kind === 'shark') {
+          a = new WoodenShark({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'dolphin') {
+          a = new WoodenDolphin({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'crab') {
+          a = new WoodenCrab({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'eel') {
+          a = new WoodenEel({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
+        } else if (e.kind === 'barracuda') {
+          a = new WoodenBarracuda({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+        } else if (e.kind === 'jellyfish') {
+          a = new WoodenJellyfish({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+        } else if (e.kind === 'anglerfish') {
+          a = new WoodenAnglerfish({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
         }
         if (a) {
           a.networkId = e.id;
@@ -1217,7 +1542,16 @@ network.onStateSnapshot = (snap) => {
       }
       if (a) {
         a.group.position.set(e.x, e.y, e.z);
+        if (e.bulbMask !== undefined && a.applyBulbMask) a.applyBulbMask(e.bulbMask);
         if (e.hp !== undefined && a.setHp) a.setHp(e.hp, e.maxHp);
+        if (e.isFalling && a.isBoss) {
+          a.isAlive = false;
+          a.isFalling = true;
+          if (a.hpBarGroup) a.hpBarGroup.visible = false;
+          if (e.fallAngle !== undefined && a.hingePivot) {
+            a.hingePivot.rotation.x = e.fallAngle;
+          }
+        }
       }
     });
 
@@ -1271,6 +1605,12 @@ if (btnBiomeJungle) {
   btnBiomeJungle.addEventListener('click', () => {
     sound.ensureContext();
     selectStartBiome('jungle');
+  });
+}
+if (btnBiomeUnderwater) {
+  btnBiomeUnderwater.addEventListener('click', () => {
+    sound.ensureContext();
+    selectStartBiome('underwater');
   });
 }
 
@@ -1529,9 +1869,11 @@ function animate(currentTime) {
       gameState === 'ROUND_1' ||
       gameState === 'ROUND_2' ||
       gameState === 'ROUND_3' ||
+      gameState === 'ROUND_4' ||
       gameState === 'BONUS_1' ||
       gameState === 'BONUS_2' ||
-      gameState === 'BONUS_3'
+      gameState === 'BONUS_3' ||
+      gameState === 'BONUS_4'
     ) {
       roundTimer -= dt;
       const sec = Math.ceil(roundTimer);
@@ -1540,7 +1882,10 @@ function animate(currentTime) {
         sound.playCountdownTick();
       }
       if (
-        (gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3') &&
+        (gameState === 'ROUND_1' ||
+          gameState === 'ROUND_2' ||
+          gameState === 'ROUND_3' ||
+          gameState === 'ROUND_4') &&
         !goldenSpawnedThisRound &&
         roundTimer <= goldenSpawnThreshold &&
         roundTimer > 3.0
@@ -1557,9 +1902,11 @@ function animate(currentTime) {
         if (gameState === 'ROUND_1') startBossAttack('bear');
         else if (gameState === 'ROUND_2') startBossAttack('yeti');
         else if (gameState === 'ROUND_3') startBossAttack('gorilla');
+        else if (gameState === 'ROUND_4') startBossAttack('kraken');
         else if (gameState === 'BONUS_1') enterBetweenRounds('mountain');
         else if (gameState === 'BONUS_2') enterBetweenRounds('jungle');
-        else if (gameState === 'BONUS_3') finishMatch();
+        else if (gameState === 'BONUS_3') enterBetweenRounds('underwater');
+        else if (gameState === 'BONUS_4') finishMatch();
       }
     }
 
@@ -1573,7 +1920,12 @@ function animate(currentTime) {
       });
       if (primaryCount < 2) spawnPrimaryAnimal(Math.random() < 0.55);
       if (critterCount < 2) spawnCritter(null, Math.random() < 0.5);
-    } else if (gameState === 'ROUND_1' || gameState === 'ROUND_2' || gameState === 'ROUND_3') {
+    } else if (
+      gameState === 'ROUND_1' ||
+      gameState === 'ROUND_2' ||
+      gameState === 'ROUND_3' ||
+      gameState === 'ROUND_4'
+    ) {
       let primaryCount = 0;
       let critterCount = 0;
       targets.forEach((a) => {
@@ -1583,12 +1935,23 @@ function animate(currentTime) {
       });
       if (primaryCount < 4) spawnPrimaryAnimal(Math.random() < 0.65);
       if (critterCount < 3) spawnCritter(null, Math.random() < 0.45);
-    } else if (gameState === 'BONUS_1' || gameState === 'BONUS_2' || gameState === 'BONUS_3') {
-      const bNum = gameState === 'BONUS_3' ? 3 : gameState === 'BONUS_2' ? 2 : 1;
-      const desired = bNum === 3 ? 18 : 14;
+    } else if (
+      gameState === 'BONUS_1' ||
+      gameState === 'BONUS_2' ||
+      gameState === 'BONUS_3' ||
+      gameState === 'BONUS_4'
+    ) {
+      const bNum =
+        gameState === 'BONUS_4' ? 4 : gameState === 'BONUS_3' ? 3 : gameState === 'BONUS_2' ? 2 : 1;
+      const desired = bNum === 3 || bNum === 4 ? 18 : 14;
       const alive = targets.filter((a) => a.isAlive).length;
       for (let k = alive; k < desired; k++) {
-        spawnBonusSwarmTarget(bNum);
+        if (bNum === 4) {
+          const jellies = targets.filter((a) => a.isAlive && a.kind === 'jellyfish').length;
+          spawnBonusSwarmTarget(4, jellies < 10 ? 'jellyfish' : 'anglerfish');
+        } else {
+          spawnBonusSwarmTarget(bNum);
+        }
       }
     }
   }
@@ -1607,8 +1970,11 @@ function animate(currentTime) {
 
   for (let i = targets.length - 1; i >= 0; i--) {
     const t = targets[i];
-    t.update(dt);
-    if (!t.isAlive) {
+    if (network.isHost || !guestEntities.has(t.networkId)) {
+      t.update(dt);
+    }
+    const shouldRemove = t.isBoss ? t.readyToRemove : !t.isAlive;
+    if (shouldRemove) {
       t.destroy(scene);
       targets.splice(i, 1);
     }
@@ -1616,11 +1982,14 @@ function animate(currentTime) {
 
   if (
     network.isHost &&
-    (gameState === 'BOSS_1' || gameState === 'BOSS_2' || gameState === 'BOSS_3')
+    (gameState === 'BOSS_1' ||
+      gameState === 'BOSS_2' ||
+      gameState === 'BOSS_3' ||
+      gameState === 'BOSS_4')
   ) {
     for (let i = activeBosses.length - 1; i >= 0; i--) {
       const b = activeBosses[i];
-      if (b && b.isAlive && b.hasReachedCounter) {
+      if (b && b.isAlive && !b.isFalling && b.hasReachedCounter) {
         triggerBossBreach(b);
       }
     }
@@ -1652,21 +2021,7 @@ function animate(currentTime) {
     syncTimer += dt;
     if (network.isHost && syncTimer >= 0.05) {
       syncTimer = 0;
-      const entitySnapshots = targets.map((a) => ({
-        id: a.networkId,
-        kind: a.kind,
-        isBuck: a.isBuck,
-        isGolden: Boolean(a.isGolden),
-        assignedPlayerId: a.assignedPlayerId,
-        laneCenterX: a.laneCenterX,
-        mode: a.mode,
-        x: a.group.position.x,
-        y: a.group.position.y,
-        z: a.group.position.z,
-        hp: a.hp,
-        maxHp: a.maxHp,
-      }));
-      network.broadcast({ type: 'sync', entities: entitySnapshots });
+      broadcastSyncSnapshot();
       network.broadcast({
         type: 'state',
         gameState,

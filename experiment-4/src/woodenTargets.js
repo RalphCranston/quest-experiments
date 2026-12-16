@@ -74,36 +74,50 @@ class WoodenCutoutTarget {
     const isHop = this.mode === 'hop';
     const isSnowPeek = this.mode === 'snow_peek';
     const isFlutter = this.mode === 'flutter';
-    const isSwarm = isHop || isSnowPeek || isFlutter;
+    const isSwimSurface = this.mode === 'swim_surface';
+    const isJellyDance = this.mode === 'jelly_dance';
+    const isAnglerSwim = this.mode === 'angler_swim';
+    const isSwarm = isHop || isSnowPeek || isFlutter || isJellyDance || isAnglerSwim;
 
     const laneZ =
       position !== null
         ? position.z
         : isSwarm
           ? -4.0 - Math.random() * 11.0
-          : this.mode === 'wire'
-            ? HAWK_WIRE_LANES[Math.floor(Math.random() * HAWK_WIRE_LANES.length)]
-            : TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
+          : isSwimSurface
+            ? -6.5 - Math.random() * 7.5
+            : this.mode === 'wire'
+              ? HAWK_WIRE_LANES[Math.floor(Math.random() * HAWK_WIRE_LANES.length)]
+              : TRACK_LANES[Math.floor(Math.random() * TRACK_LANES.length)];
     const startX =
       position !== null
         ? position.x
-        : isSwarm
+        : isJellyDance || isHop || isSnowPeek || isFlutter
           ? (Math.random() - 0.5) * 12.6
-          : this.dirX > 0
-            ? -7.3
-            : 7.3;
+          : isAnglerSwim
+            ? (Math.random() - 0.5) * 11.6
+            : this.dirX > 0
+              ? -7.3
+              : 7.3;
 
     const initialY =
       this.mode === 'wire'
         ? position?.y ?? HAWK_WIRE_Y - 0.56
-        : isHop
-          ? getWaterFloorY(laneZ)
-          : isSnowPeek
-            ? getSnowFloorY(startX, laneZ) - 0.44
-            : isFlutter
-              ? position?.y ?? 1.15 + Math.random() * 2.5
-              : getStageFloorY(laneZ);
+        : isSwimSurface
+          ? position?.y ?? 2.75 + Math.random() * 1.3
+          : isJellyDance
+            ? position?.y ?? 2.35 + Math.random() * 1.65
+            : isAnglerSwim
+              ? position?.y ?? getStageFloorY(laneZ) + 0.35 + Math.random() * 0.72
+              : isHop
+                ? getWaterFloorY(laneZ)
+                : isSnowPeek
+                  ? getSnowFloorY(startX, laneZ) - 0.44
+                  : isFlutter
+                    ? position?.y ?? 1.15 + Math.random() * 2.5
+                    : getStageFloorY(laneZ);
     this.baseWireY = initialY;
+    this.baseSwimY = initialY;
     this.group.position.set(startX, initialY, laneZ);
 
     if (this.mode === 'wire') {
@@ -113,7 +127,7 @@ class WoodenCutoutTarget {
       );
       hanger.position.set(0, 0.35 + (HAWK_WIRE_Y - initialY) * 0.5, 0);
       this.group.add(hanger);
-    } else if (!isSwarm) {
+    } else if (!isSwarm && !isSwimSurface) {
       const trolley = cloneModel('trolley_hinge');
       if (trolley) {
         this.group.add(trolley);
@@ -121,7 +135,11 @@ class WoodenCutoutTarget {
     }
 
     this.hingePivot = new THREE.Group();
-    this.hingePivot.position.set(0, this.mode === 'wire' || isSwarm ? 0 : 0.04 + yOffset, 0);
+    this.hingePivot.position.set(
+      0,
+      this.mode === 'wire' || isSwarm || isSwimSurface ? yOffset : 0.04 + yOffset,
+      0
+    );
     this.hingeAngle = this.mode === 'popup' ? -Math.PI * 0.5 : 0.0;
     this.hingeTarget = 0.0;
     this.hingeVel = this.mode === 'popup' ? 11.5 : 0.0;
@@ -130,7 +148,7 @@ class WoodenCutoutTarget {
 
     this.flipGroup = new THREE.Group();
     this.flipGroup.scale.x =
-      this.mode === 'track' || this.mode === 'wire'
+      this.mode === 'track' || this.mode === 'wire' || isSwimSurface || isAnglerSwim
         ? this.dirX
         : Math.random() < 0.5
           ? 1
@@ -163,11 +181,24 @@ class WoodenCutoutTarget {
       this.flutterTimer = 0.35 + Math.random() * 0.55;
       this.flutterPhase = Math.random() * Math.PI * 2;
       this.flapFreq = 18.0 + Math.random() * 6.0;
+    } else if (isJellyDance) {
+      this.jellyPhase = Math.random() * Math.PI * 2;
+      this.jellyBaseX = startX;
+      this.jellyBaseY = initialY;
+      this.jellyDriftDir = Math.random() < 0.5 ? 1 : -1;
+    } else if (isAnglerSwim) {
+      this.anglerPhase = Math.random() * Math.PI * 2;
+      this.anglerDepthZ = laneZ;
     }
 
     this.pieces = [];
     this.hitboxes = [];
+    this._biolumResources = [];
+    this.anglerLurePivot = null;
     this._buildCutout();
+    if (this.kind === 'jellyfish' || this.kind === 'anglerfish') {
+      this._addAbyssBioluminescence();
+    }
     this.wingL = this.cutoutRoot ? this.cutoutRoot.getObjectByName('Piece_WingL') : null;
     this.wingR = this.cutoutRoot ? this.cutoutRoot.getObjectByName('Piece_WingR') : null;
 
@@ -242,6 +273,68 @@ class WoodenCutoutTarget {
     this.hingePivot.add(this.goldLight);
   }
 
+  _addAbyssBioluminescence() {
+    if (!this.cutoutRoot) return;
+    if (this.kind === 'jellyfish') {
+      this.cutoutRoot.traverse((sub) => {
+        if (!sub.isMesh || !sub.material) return;
+        const list = Array.isArray(sub.material) ? sub.material : [sub.material];
+        const glowList = list.map((mat) => {
+          const m = mat.clone();
+          if (m.emissive) {
+            m.emissive.setHex(0x22d3ee);
+            m.emissiveIntensity = 0.78;
+          }
+          this._biolumResources.push(m);
+          return m;
+        });
+        sub.material = Array.isArray(sub.material) ? glowList : glowList[0];
+      });
+      return;
+    }
+
+    // Anglerfish: keep silhouette softly glowing indigo-cyan + add bright glowing eye & dangling lure
+    this.cutoutRoot.traverse((sub) => {
+      if (!sub.isMesh || !sub.material) return;
+      const list = Array.isArray(sub.material) ? sub.material : [sub.material];
+      const glowList = list.map((mat) => {
+        const m = mat.clone();
+        if (m.emissive) {
+          m.emissive.setHex(0x0ea5e9);
+          m.emissiveIntensity = 0.38;
+        }
+        this._biolumResources.push(m);
+        return m;
+      });
+      sub.material = Array.isArray(sub.material) ? glowList : glowList[0];
+    });
+
+    const eyeGeom = new THREE.SphereGeometry(0.022, 8, 6);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    this._biolumResources.push(eyeGeom, eyeMat);
+    const eyeMesh = new THREE.Mesh(eyeGeom, eyeMat);
+    eyeMesh.position.set(0.11, 0.25, 0.022);
+    this.flipGroup.add(eyeMesh);
+
+    this.anglerLurePivot = new THREE.Group();
+    this.anglerLurePivot.position.set(0.13, 0.33, 0.02);
+    const stalkGeom = new THREE.CylinderGeometry(0.004, 0.005, 0.14, 5);
+    stalkGeom.rotateZ(-0.65);
+    const stalkMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+    const stalkMesh = new THREE.Mesh(stalkGeom, stalkMat);
+    stalkMesh.position.set(0.045, -0.04, 0);
+    this.anglerLurePivot.add(stalkMesh);
+
+    const lureGeom = new THREE.SphereGeometry(0.032, 8, 6);
+    const lureMat = new THREE.MeshBasicMaterial({ color: 0xa5f3fc });
+    this._biolumResources.push(stalkGeom, stalkMat, lureGeom, lureMat);
+    const lureBulb = new THREE.Mesh(lureGeom, lureMat);
+    lureBulb.name = 'Angler_Lure_Bulb';
+    lureBulb.position.set(0.095, -0.085, 0.01);
+    this.anglerLurePivot.add(lureBulb);
+    this.flipGroup.add(this.anglerLurePivot);
+  }
+
   _buildHeadlessFallback() {
     if (this.kind === 'butterfly') {
       return buildFallbackCutoutGroup(
@@ -261,10 +354,20 @@ class WoodenCutoutTarget {
       this.kind === 'monkey' ||
       this.kind === 'snake' ||
       this.kind === 'frog' ||
-      this.kind === 'snow_hare'
+      this.kind === 'snow_hare' ||
+      this.kind === 'crab' ||
+      this.kind === 'eel' ||
+      this.kind === 'barracuda' ||
+      this.kind === 'jellyfish' ||
+      this.kind === 'anglerfish'
     ) {
       const thirdName =
-        this.kind === 'squirrel' || this.kind === 'monkey' || this.kind === 'snake'
+        this.kind === 'squirrel' ||
+        this.kind === 'monkey' ||
+        this.kind === 'snake' ||
+        this.kind === 'eel' ||
+        this.kind === 'barracuda' ||
+        this.kind === 'anglerfish'
           ? 'Piece_Tail'
           : this.kind === 'hawk'
             ? 'Piece_Wing'
@@ -290,6 +393,8 @@ class WoodenCutoutTarget {
       base.push(['Piece_Neck', 0.30, 0.78, 0.20, 0.20]);
     } else if (this.kind === 'boar_male') {
       base.push(['Piece_Shoulder', 0.22, 0.78, 0.24, 0.20]);
+    } else if (this.kind === 'shark') {
+      base.push(['Piece_Dorsal', -0.04, 1.05, 0.24, 0.26]);
     }
     return buildFallbackCutoutGroup(base, this.isBuck ? 0x7c4e29 : 0x8f6239);
   }
@@ -414,11 +519,13 @@ class WoodenCutoutTarget {
       this.isAlive = false;
       this._shatterAllRemaining(worldHit, dir, particles, 1.25);
       const femaleLabel =
-        this.kind === 'ibex_female'
-          ? 'FEMALE IBEX PENALTY! -150'
-          : this.kind === 'boar_female'
-            ? 'SOW PENALTY! -150'
-            : 'DOE PENALTY! -150';
+        this.kind === 'dolphin'
+          ? 'DOLPHIN PENALTY! -150'
+          : this.kind === 'ibex_female'
+            ? 'FEMALE IBEX PENALTY! -150'
+            : this.kind === 'boar_female'
+              ? 'SOW PENALTY! -150'
+              : 'DOE PENALTY! -150';
       return {
         points: -150,
         bonusText: femaleLabel,
@@ -500,7 +607,13 @@ class WoodenCutoutTarget {
 
     // 4. MALE BODY SHOT: Blast ONLY struck wood piece, recoil on hinge, decrement HP
     const noun =
-      this.kind === 'ibex_male' ? 'IBEX' : this.kind === 'boar_male' ? 'BOAR' : 'BUCK';
+      this.kind === 'shark'
+        ? 'SHARK'
+        : this.kind === 'ibex_male'
+          ? 'IBEX'
+          : this.kind === 'boar_male'
+            ? 'BOAR'
+            : 'BUCK';
     this.hp -= 1;
     if (this.hp <= 0) {
       this.isAlive = false;
@@ -656,6 +769,47 @@ class WoodenCutoutTarget {
       return;
     }
 
+    if (this.mode === 'swim_surface') {
+      this.group.position.x += this.dirX * this.speed * dt;
+      this.group.position.y = this.baseSwimY + Math.sin(this.stateTimer * 3.4) * 0.16;
+      this.hingePivot.rotation.z = Math.sin(this.stateTimer * 4.2) * 0.08;
+      if (Math.abs(this.group.position.x) > 7.55) {
+        this.isAlive = false;
+        this.escaped = true;
+      }
+      return;
+    }
+
+    if (this.mode === 'jelly_dance') {
+      const t = this.stateTimer + this.jellyPhase;
+      this.group.position.x = this.jellyBaseX + Math.sin(t * 0.85) * 0.95;
+      this.group.position.y = this.jellyBaseY + Math.sin(t * 2.1) * 0.42;
+      const pulse = Math.sin(t * 3.8);
+      this.flipGroup.scale.y = 1.0 + pulse * 0.08;
+      this.hingePivot.rotation.z = Math.sin(t * 1.4) * 0.16;
+      return;
+    }
+
+    if (this.mode === 'angler_swim') {
+      const t = this.stateTimer + this.anglerPhase;
+      this.group.position.x += this.dirX * this.speed * dt;
+      if (this.group.position.x > 6.7) {
+        this.group.position.x = 6.7;
+        this.dirX = -1;
+      } else if (this.group.position.x < -6.7) {
+        this.group.position.x = -6.7;
+        this.dirX = 1;
+      }
+      this.flipGroup.scale.x = this.dirX;
+      this.group.position.y =
+        getStageFloorY(this.group.position.z) + 0.55 + Math.sin(t * 2.2) * 0.25;
+      this.hingePivot.rotation.z = Math.sin(t * 3.2) * 0.07;
+      if (this.anglerLurePivot) {
+        this.anglerLurePivot.rotation.z = Math.sin(t * 5.8) * 0.24;
+      }
+      return;
+    }
+
     // Mechanical spring hinge dynamics (pop-up & gunshot recoil)
     const springK = 140.0;
     const damping = 13.0;
@@ -711,6 +865,9 @@ class WoodenCutoutTarget {
 
   destroy(scene) {
     scene.remove(this.group);
+    this._biolumResources.forEach((res) => {
+      if (res && res.dispose) res.dispose();
+    });
   }
 }
 
@@ -927,6 +1084,134 @@ export class WoodenButterfly extends WoodenCutoutTarget {
       isBonus: true,
       maxHp: 1,
       speed: 3.4,
+      mode,
+      position,
+      dirX,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenShark extends WoodenCutoutTarget {
+  constructor({ isGolden = false, mode = 'track', position = null, dirX = 1, popupDuration = 4.2, yOffset = 0.14 } = {}) {
+    super({
+      kind: 'shark',
+      modelName: 'cutout_shark',
+      isBuck: true,
+      isBonus: false,
+      isGolden,
+      maxHp: 3,
+      speed: 2.55 + Math.random() * 0.85,
+      mode,
+      position,
+      dirX,
+      popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenDolphin extends WoodenCutoutTarget {
+  constructor({ mode = 'track', position = null, dirX = 1, popupDuration = 4.2, yOffset = 0.14 } = {}) {
+    super({
+      kind: 'dolphin',
+      modelName: 'cutout_dolphin',
+      isBuck: false,
+      isBonus: false,
+      isGolden: false,
+      maxHp: 1,
+      speed: 2.35 + Math.random() * 0.75,
+      mode,
+      position,
+      dirX,
+      popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenCrab extends WoodenCutoutTarget {
+  constructor({ isGolden = false, mode = 'track', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+    super({
+      kind: 'crab',
+      modelName: 'cutout_crab',
+      isBuck: false,
+      isBonus: true,
+      isGolden,
+      maxHp: 1,
+      speed: 2.8 + Math.random() * 0.85,
+      mode,
+      position,
+      dirX,
+      popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenEel extends WoodenCutoutTarget {
+  constructor({ isGolden = false, mode = 'popup', position = null, dirX = 1, popupDuration = 2.8, yOffset = 0 } = {}) {
+    super({
+      kind: 'eel',
+      modelName: 'cutout_eel',
+      isBuck: false,
+      isBonus: true,
+      isGolden,
+      maxHp: 1,
+      speed: 2.9 + Math.random() * 0.85,
+      mode,
+      position,
+      dirX,
+      popupDuration,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenBarracuda extends WoodenCutoutTarget {
+  constructor({ isGolden = false, mode = 'swim_surface', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'barracuda',
+      modelName: 'cutout_barracuda',
+      isBuck: false,
+      isBonus: true,
+      isGolden,
+      maxHp: 1,
+      speed: 3.6 + Math.random() * 0.95,
+      mode,
+      position,
+      dirX,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenJellyfish extends WoodenCutoutTarget {
+  constructor({ mode = 'jelly_dance', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'jellyfish',
+      modelName: 'cutout_jellyfish',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 2.2,
+      mode,
+      position,
+      dirX,
+      yOffset,
+    });
+  }
+}
+
+export class WoodenAnglerfish extends WoodenCutoutTarget {
+  constructor({ mode = 'angler_swim', position = null, dirX = 1, yOffset = 0 } = {}) {
+    super({
+      kind: 'anglerfish',
+      modelName: 'cutout_anglerfish',
+      isBuck: false,
+      isBonus: true,
+      maxHp: 1,
+      speed: 2.6 + Math.random() * 1.1,
       mode,
       position,
       dirX,

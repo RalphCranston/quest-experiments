@@ -39,6 +39,17 @@ const GLB_NAMES = [
   'cutout_frog',
   'cutout_snow_hare',
   'cutout_morpho',
+  'cutout_shark',
+  'cutout_dolphin',
+  'cutout_crab',
+  'cutout_eel',
+  'cutout_barracuda',
+  'cutout_kraken_charge',
+  'cutout_kraken_maul',
+  'scenery_kelp',
+  'scenery_coral',
+  'cutout_jellyfish',
+  'cutout_anglerfish',
 ];
 
 const TEXTURE_DEFS = [
@@ -87,6 +98,21 @@ const TEXTURE_DEFS = [
   { name: 'cutout_frog', url: './textures/cutout_frog.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_snow_hare', url: './textures/cutout_snow_hare.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
   { name: 'cutout_morpho', url: './textures/cutout_morpho.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'wood_backdrop_underwater', url: './textures/wood_backdrop_underwater.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_side_wall_underwater', url: './textures/wood_side_wall_underwater.jpg', repeatU: 2, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_ceiling_underwater', url: './textures/wood_ceiling_underwater.jpg', repeatU: 1, repeatV: 1, srgb: true, flipY: true },
+  { name: 'wood_floor_underwater', url: './textures/wood_floor_underwater.jpg', repeatU: 3, repeatV: 3, srgb: true, flipY: true },
+  { name: 'cutout_shark', url: './textures/cutout_shark.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_dolphin', url: './textures/cutout_dolphin.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_crab', url: './textures/cutout_crab.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_eel', url: './textures/cutout_eel.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_barracuda', url: './textures/cutout_barracuda.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_kraken_charge', url: './textures/cutout_kraken_charge.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_kraken_maul', url: './textures/cutout_kraken_maul.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_kelp', url: './textures/scenery_kelp.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'scenery_coral', url: './textures/scenery_coral.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_jellyfish', url: './textures/cutout_jellyfish.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
+  { name: 'cutout_anglerfish', url: './textures/cutout_anglerfish.png', repeatU: 1, repeatV: 1, srgb: true, flipY: false },
 ];
 
 function convertMaterials(name, root, loadedTextures) {

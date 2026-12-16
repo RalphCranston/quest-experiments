@@ -30,10 +30,12 @@ export class BonusWeatherSystem {
     this.stormGroup = new THREE.Group();
     this.blizzardGroup = new THREE.Group();
     this.sunsteamGroup = new THREE.Group();
+    this.abyssGroup = new THREE.Group();
     this.stormGroup.visible = false;
     this.blizzardGroup.visible = false;
     this.sunsteamGroup.visible = false;
-    this.group.add(this.stormGroup, this.blizzardGroup, this.sunsteamGroup);
+    this.abyssGroup.visible = false;
+    this.group.add(this.stormGroup, this.blizzardGroup, this.sunsteamGroup, this.abyssGroup);
 
     this._dummy = new THREE.Object3D();
     this.lightningTimer = 1.4;
@@ -43,6 +45,7 @@ export class BonusWeatherSystem {
     this._buildStorm();
     this._buildBlizzard();
     this._buildSunsteam();
+    this._buildAbyssPlankton();
   }
 
   _buildStorm() {
@@ -264,13 +267,44 @@ export class BonusWeatherSystem {
     }
   }
 
+  _buildAbyssPlankton() {
+    // 280 Instanced drifting phosphorescent plankton flecks (1 draw call)
+    const plankGeom = new THREE.OctahedronGeometry(0.024, 0);
+    const plankMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.planktonCount = 280;
+    this.planktonInst = new THREE.InstancedMesh(plankGeom, plankMat, this.planktonCount);
+    this.planktonInst.frustumCulled = false;
+    this.planktonState = [];
+    for (let i = 0; i < this.planktonCount; i++) {
+      this.planktonState.push({
+        x: (Math.random() - 0.5) * 14.8,
+        y: 0.25 + Math.random() * 4.8,
+        z: -2.2 - Math.random() * 16.0,
+        speedY: 0.14 + Math.random() * 0.26,
+        phase: Math.random() * Math.PI * 2,
+        scale: 0.55 + Math.random() * 0.95,
+      });
+    }
+    this.abyssGroup.add(this.planktonInst);
+  }
+
   setMode(mode = 'none') {
-    const valid = mode === 'storm' || mode === 'blizzard' || mode === 'sunsteam' ? mode : 'none';
+    const valid =
+      mode === 'storm' || mode === 'blizzard' || mode === 'sunsteam' || mode === 'abyss'
+        ? mode
+        : 'none';
     this.mode = valid;
 
     this.stormGroup.visible = valid === 'storm';
     this.blizzardGroup.visible = valid === 'blizzard';
     this.sunsteamGroup.visible = valid === 'sunsteam';
+    this.abyssGroup.visible = valid === 'abyss';
 
     if (valid !== 'storm') {
       this.lightningFlash = 0;
@@ -341,6 +375,26 @@ export class BonusWeatherSystem {
       }
       this.scene.fog = new THREE.FogExp2(0x3a4a2a, 0.022);
       if (this.scene.background?.setHex) this.scene.background.setHex(0x28361c);
+    } else if (valid === 'abyss') {
+      if (hemiLight) {
+        hemiLight.color.setHex(0x0ea5e9);
+        hemiLight.groundColor.setHex(0x020617);
+        hemiLight.intensity = 0.24;
+      }
+      if (keyLight) {
+        keyLight.color.setHex(0x38bdf8);
+        keyLight.intensity = 0.16;
+      }
+      if (warmFillNear) {
+        warmFillNear.color.setHex(0x06b6d4);
+        warmFillNear.intensity = 0.45;
+      }
+      if (warmFillFar) {
+        warmFillFar.color.setHex(0x14b8a6);
+        warmFillFar.intensity = 0.45;
+      }
+      this.scene.fog = new THREE.FogExp2(0x020914, 0.024);
+      if (this.scene.background?.setHex) this.scene.background.setHex(0x01060f);
     } else {
       // Restore normal intensities; main.js applyBiomePresentation restores biome colors/fog
       if (hemiLight) hemiLight.intensity = 0.62;
@@ -445,6 +499,26 @@ export class BonusWeatherSystem {
           st.sprite.position.y = 0.25;
         }
       }
+      return;
+    }
+
+    if (this.mode === 'abyss') {
+      for (let i = 0; i < this.planktonCount; i++) {
+        const p = this.planktonState[i];
+        p.y += p.speedY * dt;
+        if (p.y > 5.25) {
+          p.y = 0.25;
+          p.x = (Math.random() - 0.5) * 14.8;
+        }
+        const px = p.x + Math.sin(this.time * 1.15 + p.phase) * 0.24;
+        const pulse = p.scale * (0.78 + Math.sin(this.time * 3.8 + p.phase) * 0.28);
+        dummy.position.set(px, p.y, p.z);
+        dummy.rotation.set(this.time * 0.7 + p.phase, this.time * 0.5, 0);
+        dummy.scale.setScalar(pulse);
+        dummy.updateMatrix();
+        this.planktonInst.setMatrixAt(i, dummy.matrix);
+      }
+      this.planktonInst.instanceMatrix.needsUpdate = true;
     }
   }
 }

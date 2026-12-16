@@ -966,6 +966,70 @@ EIGHT_PIECE_BOSS_TREE = (
     ),
 )
 
+SEVEN_PIECE_SHARK_TREE = (
+    "split",
+    (0.50, 0.32),
+    (0.0, -1.0),
+    ("leaf", "Piece_Fins"),
+    (
+        "split",
+        (0.50, 0.66),
+        (0.0, 1.0),
+        ("leaf", "Piece_Dorsal"),
+        (
+            "split",
+            (0.45, 0.50),
+            (-1.0, 0.0),
+            ("leaf", "Piece_Tail"),
+            (
+                "split",
+                (0.78, 0.50),
+                (1.0, 0.0),
+                (
+                    "split",
+                    (0.86, 0.46),
+                    (0.0, 1.0),
+                    ("leaf", "Piece_Head"),
+                    ("leaf", "Piece_Jaw"),
+                ),
+                (
+                    "split",
+                    (0.65, 0.50),
+                    (1.0, 0.0),
+                    ("leaf", "Piece_Gill"),
+                    ("leaf", "Piece_Torso"),
+                ),
+            ),
+        ),
+    ),
+)
+
+FIVE_PIECE_DOLPHIN_TREE = (
+    "split",
+    (0.50, 0.36),
+    (0.0, -1.0),
+    ("leaf", "Piece_Belly"),
+    (
+        "split",
+        (0.50, 0.68),
+        (0.0, 1.0),
+        ("leaf", "Piece_Dorsal"),
+        (
+            "split",
+            (0.68, 0.50),
+            (1.0, 0.0),
+            ("leaf", "Piece_Head"),
+            (
+                "split",
+                (0.36, 0.50),
+                (-1.0, 0.0),
+                ("leaf", "Piece_Tail"),
+                ("leaf", "Piece_Torso"),
+            ),
+        ),
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # PART C: Weapon & Gallery Hardware GLBs
@@ -1174,6 +1238,18 @@ if __name__ == "__main__":
         ("cutout_frog_raw.jpg", "cutout_frog.png", 512, "white"),
         ("cutout_snow_hare_raw.jpg", "cutout_snow_hare.png", 512, "chroma_green"),
         ("cutout_morpho_raw.jpg", "cutout_morpho.png", 512, "white"),
+        # Underwater Reef biome & Abyssal Bonus
+        ("cutout_shark_raw.jpg", "cutout_shark.png", 768, "chroma_green"),
+        ("cutout_dolphin_raw.jpg", "cutout_dolphin.png", 768, "chroma_green"),
+        ("cutout_crab_raw.jpg", "cutout_crab.png", 512, "white"),
+        ("cutout_eel_raw.jpg", "cutout_eel.png", 512, "white"),
+        ("cutout_barracuda_raw.jpg", "cutout_barracuda.png", 512, "chroma_green"),
+        ("cutout_kraken_charge_raw.jpg", "cutout_kraken_charge.png", 768, "white"),
+        ("cutout_kraken_maul_raw.jpg", "cutout_kraken_maul.png", 768, "white"),
+        ("scenery_kelp_raw.jpg", "scenery_kelp.png", 768, "white"),
+        ("scenery_coral_raw.jpg", "scenery_coral.png", 512, "white"),
+        ("cutout_jellyfish_raw.jpg", "cutout_jellyfish.png", 512, "chroma_green"),
+        ("cutout_anglerfish_raw.jpg", "cutout_anglerfish.png", 512, "chroma_green"),
     ]
     for raw_n, out_n, md, bg_m in cutout_jobs:
         isolate_cutout_png(raw_n, out_n, md, bg_mode=bg_m)
@@ -1221,6 +1297,18 @@ if __name__ == "__main__":
         butterfly_wing_pivots=True,
     )
 
+    build_smooth_cutout("cutout_shark.png", "cutout_shark.glb", 1.55, 0.92, 0.028, SEVEN_PIECE_SHARK_TREE)
+    build_smooth_cutout("cutout_dolphin.png", "cutout_dolphin.glb", 1.42, 0.86, 0.028, FIVE_PIECE_DOLPHIN_TREE)
+    build_smooth_cutout("cutout_crab.png", "cutout_crab.glb", 0.58, 0.44, 0.024, make_three_piece_tree("Piece_Hind"))
+    build_smooth_cutout("cutout_eel.png", "cutout_eel.glb", 0.70, 0.48, 0.024, make_three_piece_tree("Piece_Tail"))
+    build_smooth_cutout("cutout_barracuda.png", "cutout_barracuda.glb", 0.86, 0.36, 0.022, make_three_piece_tree("Piece_Tail"), add_hinge=False)
+    build_smooth_cutout("cutout_kraken_charge.png", "cutout_kraken_charge.glb", 1.65, 1.65, 0.036, EIGHT_PIECE_BOSS_TREE)
+    build_smooth_cutout("cutout_kraken_maul.png", "cutout_kraken_maul.glb", 1.75, 1.85, 0.032, ("leaf", "Piece_Maul"), add_hinge=False)
+    build_smooth_cutout("scenery_kelp.png", "scenery_kelp.glb", 2.85, 4.45, 0.035, ("leaf", "Scenery_Kelp"), add_hinge=False, iso=0.30, blur_iters=3)
+    build_smooth_cutout("scenery_coral.png", "scenery_coral.glb", 1.95, 1.10, 0.032, ("leaf", "Scenery_Coral"), add_hinge=False)
+    build_smooth_cutout("cutout_jellyfish.png", "cutout_jellyfish.glb", 0.42, 0.56, 0.020, make_three_piece_tree("Piece_Hind"), add_hinge=False)
+    build_smooth_cutout("cutout_anglerfish.png", "cutout_anglerfish.glb", 0.52, 0.44, 0.022, make_three_piece_tree("Piece_Tail"), add_hinge=False)
+
     # 3. Export 5 weapon & hardware GLBs
     build_vintage_pistol()
     build_vintage_uzi()
@@ -1228,4 +1316,4 @@ if __name__ == "__main__":
     build_gallery_lantern()
     build_trolley_hinge()
 
-    print("All 29 smooth cutout PNGs and 34 Timberline Gallery GLB models generated!")
+    print("All 40 smooth cutout PNGs and 45 Timberline Gallery GLB models generated!")
