@@ -127,19 +127,10 @@ class WoodenCutoutTarget {
       );
       hanger.position.set(0, 0.35 + (HAWK_WIRE_Y - initialY) * 0.5, 0);
       this.group.add(hanger);
-    } else if (!isSwarm && !isSwimSurface) {
-      const trolley = cloneModel('trolley_hinge');
-      if (trolley) {
-        this.group.add(trolley);
-      }
     }
 
     this.hingePivot = new THREE.Group();
-    this.hingePivot.position.set(
-      0,
-      this.mode === 'wire' || isSwarm || isSwimSurface ? yOffset : 0.04 + yOffset,
-      0
-    );
+    this.hingePivot.position.set(0, yOffset, 0);
     this.hingeAngle = this.mode === 'popup' ? -Math.PI * 0.5 : 0.0;
     this.hingeTarget = 0.0;
     this.hingeVel = this.mode === 'popup' ? 11.5 : 0.0;

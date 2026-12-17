@@ -89,14 +89,8 @@ export class WoodenBear {
     this.group = new THREE.Group();
     this.group.position.set(startX, getStageFloorY(startZ), startZ);
 
-    const trolley = cloneModel('trolley_hinge');
-    if (trolley) {
-      trolley.scale.set(1.5, 1.2, 1.5);
-      this.group.add(trolley);
-    }
-
     this.hingePivot = new THREE.Group();
-    this.hingePivot.position.set(0, 0.05, 0);
+    this.hingePivot.position.set(0, 0, 0);
     this.hingeAngle = 0;
     this.hingeVel = 0;
     this.group.add(this.hingePivot);
@@ -106,6 +100,7 @@ export class WoodenBear {
     this.hitboxes = [];
     this._metalMaterials = [];
     this._bulbResources = [];
+    this.bulbLight = null;
     this._buildCutout();
     this._buildBulbs();
     this._rebuildActiveHitboxes();
@@ -134,6 +129,7 @@ export class WoodenBear {
           name: `${orig.name || 'Boss'}_Steel`,
           color: steelTint,
           map: orig.map || null,
+          alphaTest: orig.alphaTest || 0,
           shininess: 92,
           specular: 0xdce6f2,
           side: orig.side !== undefined ? orig.side : THREE.DoubleSide,
@@ -189,38 +185,111 @@ export class WoodenBear {
   }
 
   _buildBulbs() {
-    this._bulbSphereGeom = new THREE.SphereGeometry(0.082, 10, 8);
-    this._socketGeom = new THREE.CylinderGeometry(0.042, 0.048, 0.036, 8);
+    // Pear-shaped Edison incandescent glass envelope oriented forward (+Z)
+    const pearPts = [
+      new THREE.Vector2(0.024, 0.0),
+      new THREE.Vector2(0.029, 0.018),
+      new THREE.Vector2(0.046, 0.042),
+      new THREE.Vector2(0.066, 0.068),
+      new THREE.Vector2(0.068, 0.092),
+      new THREE.Vector2(0.052, 0.114),
+      new THREE.Vector2(0.024, 0.125),
+      new THREE.Vector2(0.0, 0.128),
+    ];
+    this._bulbSphereGeom = new THREE.LatheGeometry(pearPts, 12);
+    this._bulbSphereGeom.rotateX(Math.PI / 2);
+
+    this._socketGeom = new THREE.CylinderGeometry(0.038, 0.044, 0.018, 10);
     this._socketGeom.rotateX(Math.PI / 2);
+    this._screwBaseGeom = new THREE.CylinderGeometry(0.026, 0.030, 0.034, 10);
+    this._screwBaseGeom.rotateX(Math.PI / 2);
+    this._filamentGeom = new THREE.TorusGeometry(0.020, 0.0055, 6, 12);
 
     this._socketMat = new THREE.MeshPhongMaterial({
-      color: 0x334155,
-      shininess: 70,
-      specular: 0x94a3b8,
+      color: 0x1e293b,
+      shininess: 65,
+      specular: 0x64748b,
     });
+    this._brassSocketMat = new THREE.MeshPhongMaterial({
+      color: 0xd9a441,
+      shininess: 120,
+      specular: 0xfef08a,
+    });
+    this._filamentMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    // Soft additive incandescent corona texture shared by all 5 bulbs
+    let coronaTex = null;
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d');
+      const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+      grad.addColorStop(0.0, 'rgba(255, 250, 220, 0.92)');
+      grad.addColorStop(0.35, 'rgba(253, 224, 71, 0.50)');
+      grad.addColorStop(0.75, 'rgba(245, 158, 11, 0.14)');
+      grad.addColorStop(1.0, 'rgba(245, 158, 11, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+      coronaTex = new THREE.CanvasTexture(c);
+      this._bulbResources.push(coronaTex);
+    }
+
+    const haloMat = new THREE.SpriteMaterial({
+      map: coronaTex,
+      color: 0xffdf7a,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this._bulbResources.push(
+      this._screwBaseGeom,
+      this._filamentGeom,
+      this._brassSocketMat,
+      this._filamentMat,
+      haloMat
+    );
 
     BULB_SPECS.forEach((spec) => {
       const bulbRoot = new THREE.Group();
       bulbRoot.name = spec.name;
       bulbRoot.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
 
-      const socketMesh = new THREE.Mesh(this._socketGeom, this._socketMat);
-      socketMesh.position.z = -0.015;
-      bulbRoot.add(socketMesh);
+      const collarMesh = new THREE.Mesh(this._socketGeom, this._socketMat);
+      collarMesh.position.z = -0.024;
+      bulbRoot.add(collarMesh);
+
+      const brassMesh = new THREE.Mesh(this._screwBaseGeom, this._brassSocketMat);
+      brassMesh.position.z = -0.008;
+      bulbRoot.add(brassMesh);
 
       const glassMat = new THREE.MeshPhongMaterial({
         color: 0xfef08a,
-        emissive: 0xfacc15,
-        emissiveIntensity: 1.35,
-        shininess: 140,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.45,
+        transparent: true,
+        opacity: 0.86,
+        shininess: 180,
         specular: 0xffffff,
       });
       this._bulbResources.push(glassMat);
 
       const glassMesh = new THREE.Mesh(this._bulbSphereGeom, glassMat);
       glassMesh.name = `${spec.name}_glass`;
-      glassMesh.position.z = 0.025;
+      glassMesh.position.z = 0.008;
       bulbRoot.add(glassMesh);
+
+      const filamentMesh = new THREE.Mesh(this._filamentGeom, this._filamentMat);
+      filamentMesh.name = `${spec.name}_filament`;
+      filamentMesh.position.z = 0.068;
+      bulbRoot.add(filamentMesh);
+
+      const haloSprite = new THREE.Sprite(haloMat);
+      haloSprite.name = `${spec.name}_halo`;
+      haloSprite.position.z = 0.072;
+      haloSprite.scale.set(0.38, 0.38, 1);
+      bulbRoot.add(haloSprite);
 
       this.cutoutRoot.add(bulbRoot);
       this.bulbs.push({
@@ -228,9 +297,35 @@ export class WoodenBear {
         name: spec.name,
         root: bulbRoot,
         glassMesh,
+        filamentMesh,
+        haloSprite,
         intact: true,
       });
     });
+
+    this.bulbLight = new THREE.PointLight(0xffd26a, 4.15, 5.5, 1.5);
+    this.cutoutRoot.add(this.bulbLight);
+    this._updateBulbLight();
+  }
+
+  _updateBulbLight() {
+    if (!this.bulbLight) return;
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    for (let i = 0; i < this.bulbs.length; i++) {
+      const b = this.bulbs[i];
+      if (!b.intact) continue;
+      sumX += b.root.position.x;
+      sumY += b.root.position.y;
+      count++;
+    }
+    if (count > 0) {
+      this.bulbLight.position.set(sumX / count, sumY / count, 0.42);
+      this.bulbLight.intensity = 0.9 + count * 0.65;
+    } else {
+      this.bulbLight.intensity = 0;
+    }
   }
 
   _buildHealthBar() {
@@ -295,9 +390,12 @@ export class WoodenBear {
       const lit = (cleanMask & b.bit) !== 0;
       b.intact = lit;
       b.glassMesh.visible = lit;
+      if (b.filamentMesh) b.filamentMesh.visible = lit;
+      if (b.haloSprite) b.haloSprite.visible = lit;
       if (lit) remaining++;
     });
     this.setHp(remaining, this.maxHp);
+    this._updateBulbLight();
     this._rebuildActiveHitboxes();
     if (remaining === 0 && !this.isFalling && !this.readyToRemove) {
       this.isAlive = false;
@@ -354,10 +452,13 @@ export class WoodenBear {
     if (struckBulb) {
       struckBulb.intact = false;
       struckBulb.glassMesh.visible = false;
+      if (struckBulb.filamentMesh) struckBulb.filamentMesh.visible = false;
+      if (struckBulb.haloSprite) struckBulb.haloSprite.visible = false;
       this.bulbMask &= ~struckBulb.bit;
 
       const remaining = this.bulbs.filter((b) => b.intact).length;
       this.setHp(remaining, this.maxHp);
+      this._updateBulbLight();
       this._rebuildActiveHitboxes();
 
       this.dodgeOffsetX = (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.25);
@@ -485,6 +586,10 @@ export class WoodenBear {
 
     this.hingePivot.rotation.z = Math.sin(this.rockPhase) * 0.095;
     this.cutoutRoot.position.y = Math.abs(Math.sin(this.rockPhase)) * 0.08;
+    if (this.bulbLight && this.hp > 0) {
+      const baseI = 0.9 + this.hp * 0.65;
+      this.bulbLight.intensity = baseI + Math.sin(this.rockPhase * 3.1) * 0.14;
+    }
 
     if (this.group.position.z >= -2.1) {
       this.hasReachedCounter = true;

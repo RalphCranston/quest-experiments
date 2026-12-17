@@ -135,7 +135,7 @@ function convertMaterials(name, root, loadedTextures) {
           return new THREE.MeshLambertMaterial({
             name: matName,
             map: cutoutTex,
-            alphaTest: 0,
+            alphaTest: 0.35,
             transparent: false,
             side: THREE.DoubleSide,
           });
@@ -237,10 +237,23 @@ export async function loadAllAssets() {
 
   const textureLoader = new THREE.TextureLoader();
   const gltfLoader = new GLTFLoader();
+  const CONCURRENCY = 8;
+  const MAX_ATTEMPTS = 3;
 
-  const texturePromises = TEXTURE_DEFS.map(
-    (def) =>
-      new Promise((resolve) => {
+  async function runQueue(items, worker) {
+    let idx = 0;
+    const runners = Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
+      while (idx < items.length) {
+        const cur = items[idx++];
+        await worker(cur);
+      }
+    });
+    await Promise.all(runners);
+  }
+
+  async function loadTextureWithRetry(def) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const ok = await new Promise((resolve) => {
         textureLoader.load(
           def.url,
           (tex) => {
@@ -258,40 +271,49 @@ export async function loadAllAssets() {
             if (def.srgb) tex.colorSpace = THREE.SRGBColorSpace;
             tex.needsUpdate = true;
             textures.set(def.name, tex);
-            resolve();
+            resolve(true);
           },
           undefined,
           (err) => {
-            console.warn(`[Assets] Failed to load texture ${def.url}:`, err);
-            resolve();
+            if (attempt === MAX_ATTEMPTS) {
+              console.warn(`[Assets] Failed to load texture ${def.url}:`, err);
+            }
+            resolve(false);
           }
         );
-      })
-  );
+      });
+      if (ok) return;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
 
-  await Promise.all(texturePromises);
-
-  const glbPromises = GLB_NAMES.map(
-    (name) =>
-      new Promise((resolve) => {
+  async function loadGlbWithRetry(name) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const ok = await new Promise((resolve) => {
         gltfLoader.load(
           `./models/${name}.glb`,
           (gltf) => {
             const root = gltf.scene || gltf.scenes[0];
             convertMaterials(name, root, textures);
             models.set(name, root);
-            resolve();
+            resolve(true);
           },
           undefined,
           (err) => {
-            console.warn(`[Assets] Failed to load model ./models/${name}.glb:`, err);
-            resolve();
+            if (attempt === MAX_ATTEMPTS) {
+              console.warn(`[Assets] Failed to load model ./models/${name}.glb:`, err);
+            }
+            resolve(false);
           }
         );
-      })
-  );
+      });
+      if (ok) return;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
 
-  await Promise.all(glbPromises);
+  await runQueue(TEXTURE_DEFS, loadTextureWithRetry);
+  await runQueue(GLB_NAMES, loadGlbWithRetry);
 }
 
 export function getModel(name) {

@@ -472,7 +472,7 @@ class SoundEngine {
       return this.playSample('underwater_kraken', { volume: 1.0, playbackRate: 0.92 + Math.random() * 0.08 });
     }
     if (kind === 'crab' || kind === 'eel' || kind === 'barracuda' || kind === 'jellyfish' || kind === 'anglerfish') {
-      return this.playSample('underwater_wood_crack', { volume: 0.82, playbackRate: 1.05 + Math.random() * 0.25 });
+      return false;
     }
     if (kind === 'snow_hare') {
       return this.playSample('hare_death', { volume: 0.75, playbackRate: rate });
@@ -508,10 +508,18 @@ class SoundEngine {
     this.playPistolShot();
   }
 
+  playUnderwaterWoodCrack(volume = 1.0, rate = 0.94 + Math.random() * 0.14) {
+    if (this.playSample('underwater_wood_crack', { volume, playbackRate: rate })) return true;
+    if (this.playSample('wood_crack', { volume: volume * 0.85, playbackRate: rate })) return true;
+    this._synthWoodCrack();
+    return false;
+  }
+
   playWoodCrack() {
     const rate = 0.94 + Math.random() * 0.14;
     if (this.activeBiome === 'underwater') {
-      if (this.playSample('underwater_wood_crack', { volume: 0.95, playbackRate: rate })) return;
+      this.playUnderwaterWoodCrack(0.95, rate);
+      return;
     }
     if (this.playSample('wood_crack', { volume: 0.95, playbackRate: rate })) return;
     this._synthWoodCrack();
@@ -520,7 +528,8 @@ class SoundEngine {
   playWoodShatter() {
     const rate = 0.95 + Math.random() * 0.10;
     if (this.activeBiome === 'underwater') {
-      if (this.playSample('underwater_wood_crack', { volume: 1.0, playbackRate: rate * 0.94 })) return;
+      this.playUnderwaterWoodCrack(1.0, rate * 0.94);
+      return;
     }
     if (this.playSample('wood_shatter', { volume: 1.0, playbackRate: rate })) return;
     this._synthWoodShatter();
@@ -545,6 +554,7 @@ class SoundEngine {
   }
 
   playWoodClatter() {
+    if (this.activeBiome === 'underwater') return;
     const rate = 0.92 + Math.random() * 0.16;
     if (this.playSample('wood_clatter', { volume: 0.78, playbackRate: rate })) return;
     this._synthWoodClatter();

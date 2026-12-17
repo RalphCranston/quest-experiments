@@ -19,14 +19,18 @@ export class Scoreboard {
     this.group.position.set(0, 2.80, -1.70);
     this.scene.add(this.group);
 
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = 1024;
-    this.canvas.height = 352;
-    this.ctx = this.canvas.getContext('2d');
-
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.minFilter = THREE.LinearFilter;
-    this.texture.magFilter = THREE.LinearFilter;
+    this.canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    if (this.canvas) {
+      this.canvas.width = 1024;
+      this.canvas.height = 352;
+      this.ctx = this.canvas.getContext('2d');
+      this.texture = new THREE.CanvasTexture(this.canvas);
+      this.texture.minFilter = THREE.LinearFilter;
+      this.texture.magFilter = THREE.LinearFilter;
+    } else {
+      this.ctx = null;
+      this.texture = new THREE.Texture();
+    }
 
     this.boardMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1.36, 0.44),
@@ -35,6 +39,7 @@ export class Scoreboard {
     this.group.add(this.boardMesh);
 
     this._buildFrame();
+    this._buildFinalResultsBoard();
 
     this.targetCooldown = 0;
     this.targetFlipAngle = 0;
@@ -44,7 +49,10 @@ export class Scoreboard {
     this.round = 'TIMBERLINE GALLERY';
     this.score = 0;
     this.pops = 0;
-    this.highScore = parseInt(localStorage.getItem('timberline_gallery_high') || '0', 10);
+    this.highScore =
+      typeof localStorage !== 'undefined'
+        ? parseInt(localStorage.getItem('timberline_gallery_high') || '0', 10)
+        : 0;
     this.timeLeft = 60;
     this.statusText = 'SHOOT WOODEN BULLSEYE TO START!';
     this.statusColor = '#f5d08a';
@@ -91,30 +99,237 @@ export class Scoreboard {
     this.group.add(rBar);
   }
 
+  _buildFinalResultsBoard() {
+    this.resultsGroup = new THREE.Group();
+    this.resultsGroup.position.set(0, 1.66, -3.15);
+    this.resultsGroup.visible = false;
+    this.scene.add(this.resultsGroup);
+
+    this.resultsCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    if (this.resultsCanvas) {
+      this.resultsCanvas.width = 1024;
+      this.resultsCanvas.height = 624;
+      this.resultsCtx = this.resultsCanvas.getContext('2d');
+      this.resultsTex = new THREE.CanvasTexture(this.resultsCanvas);
+      this.resultsTex.minFilter = THREE.LinearFilter;
+      this.resultsTex.magFilter = THREE.LinearFilter;
+    } else {
+      this.resultsCtx = null;
+      this.resultsTex = new THREE.Texture();
+    }
+
+    const boardMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.16, 1.32),
+      new THREE.MeshBasicMaterial({ map: this.resultsTex, side: THREE.DoubleSide })
+    );
+    this.resultsGroup.add(boardMesh);
+
+    const rawWoodTex = getTexture('wood_plywood_raw');
+    const woodMat = new THREE.MeshLambertMaterial({
+      color: 0x4b3220,
+      map: rawWoodTex || null,
+    });
+    const fw = 2.24;
+    const fh = 1.40;
+    const ft = 0.055;
+    const hBar = new THREE.BoxGeometry(fw, ft, 0.05);
+    const vBar = new THREE.BoxGeometry(ft, fh, 0.05);
+    const topBar = new THREE.Mesh(hBar, woodMat);
+    topBar.position.set(0, fh * 0.5, 0.015);
+    const btmBar = new THREE.Mesh(hBar, woodMat);
+    btmBar.position.set(0, -fh * 0.5, 0.015);
+    const lBar = new THREE.Mesh(vBar, woodMat);
+    lBar.position.set(-fw * 0.5, 0, 0.015);
+    const rBar = new THREE.Mesh(vBar, woodMat);
+    rBar.position.set(fw * 0.5, 0, 0.015);
+    this.resultsGroup.add(topBar, btmBar, lBar, rBar);
+  }
+
+  hideFinalResults() {
+    if (this.resultsGroup) {
+      this.resultsGroup.visible = false;
+    }
+  }
+
+  showFinalResults({
+    isMultiplayer = false,
+    activePlayers = [1],
+    scores = {},
+    pops = {},
+    localPlayerId = 1,
+    highScore = this.highScore,
+  } = {}) {
+    if (!this.resultsGroup) return;
+    this.resultsGroup.visible = true;
+    const ctx = this.resultsCtx;
+    if (!ctx) return;
+
+    const w = 1024;
+    const h = 624;
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0.0, '#161a18');
+    bgGrad.addColorStop(1.0, '#0a0d0b');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#c59234';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+
+    ctx.fillStyle = '#3c2415';
+    ctx.fillRect(22, 22, w - 44, 68);
+
+    const playerMeta = {
+      1: { name: 'PLAYER 1 (HOST)', short: 'P1', color: '#fbbf24', border: '#d97706' },
+      2: { name: 'PLAYER 2 (GUEST 1)', short: 'P2', color: '#38bdf8', border: '#0284c7' },
+      3: { name: 'PLAYER 3 (GUEST 2)', short: 'P3', color: '#f472b6', border: '#db2777' },
+    };
+
+    if (isMultiplayer) {
+      const list = (activePlayers && activePlayers.length > 0 ? activePlayers : [1]).map((pid) => ({
+        id: pid,
+        score: scores[pid] ?? 0,
+        pops: pops[pid] ?? 0,
+        meta: playerMeta[pid] || playerMeta[1],
+      }));
+      list.sort((a, b) => b.score - a.score || b.pops - a.pops || a.id - b.id);
+
+      const topScore = list[0].score;
+      const topPlayers = list.filter((p) => p.score === topScore);
+      const isTie = topPlayers.length > 1;
+
+      ctx.font = '900 38px Georgia, serif';
+      ctx.fillStyle = isTie ? '#38bdf8' : '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const bannerTitle = isTie
+        ? `TIE GAME: ${topPlayers.map((p) => p.meta.short).join(' & ')} (${topScore} PTS)`
+        : `WINNER: PLAYER ${list[0].id} (${topScore} PTS)!`;
+      ctx.fillText(bannerTitle, w / 2, 56);
+
+      ctx.font = '800 22px -apple-system, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('FINAL STANDINGS & ALL PLAYER SCORES', w / 2, 118);
+
+      const rowH = 114;
+      const startY = 148;
+      const gap = 16;
+      const ranks = ['1ST', '2ND', '3RD'];
+
+      list.forEach((entry, idx) => {
+        const ry = startY + idx * (rowH + gap);
+        const isWinnerRow = entry.score === topScore;
+        const isYou = entry.id === localPlayerId;
+
+        ctx.fillStyle = isWinnerRow ? 'rgba(180, 83, 9, 0.25)' : '#1e201d';
+        ctx.roundRect(42, ry, w - 84, rowH, 14);
+        ctx.fill();
+
+        ctx.strokeStyle = isWinnerRow ? '#fbbf24' : entry.meta.border;
+        ctx.lineWidth = isWinnerRow ? 5 : 3;
+        ctx.stroke();
+
+        ctx.font = '900 34px Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = isWinnerRow ? '#fbbf24' : '#94a3b8';
+        ctx.fillText(ranks[idx] || `#${idx + 1}`, 72, ry + rowH / 2);
+
+        ctx.font = '800 30px -apple-system, sans-serif';
+        ctx.fillStyle = entry.meta.color;
+        const label = isYou ? `${entry.meta.name} (YOU)` : entry.meta.name;
+        ctx.fillText(label, 180, ry + 42);
+
+        ctx.font = '700 21px -apple-system, sans-serif';
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillText(`${entry.pops} TARGETS HIT`, 180, ry + 80);
+
+        const sStr = entry.score < 0 ? `-${Math.abs(entry.score)}` : `${entry.score}`;
+        ctx.font = '900 48px Georgia, serif';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = entry.score < 0 ? '#ef4444' : entry.meta.color;
+        ctx.fillText(`${sStr} PTS`, w - 72, ry + rowH / 2);
+      });
+    } else {
+      const soloScore = scores[1] ?? scores[localPlayerId] ?? this.score ?? 0;
+      const soloPops = pops[1] ?? pops[localPlayerId] ?? this.pops ?? 0;
+      const best = Math.max(highScore || 0, this.highScore || 0, soloScore);
+      const isNewBest = soloScore > 0 && soloScore >= best;
+
+      ctx.font = '900 40px Georgia, serif';
+      ctx.fillStyle = '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        isNewBest ? 'GALLERY COMPLETE — NEW HIGH SCORE!' : 'GALLERY COMPLETE!',
+        w / 2,
+        56
+      );
+
+      const cards = [
+        { title: 'FINAL SCORE', value: `${soloScore}`, color: soloScore < 0 ? '#ef4444' : '#fbbf24', x: 46 },
+        { title: 'TARGETS HIT', value: `${soloPops}`, color: '#38bdf8', x: 368 },
+        { title: 'ALL-TIME BEST', value: `${best}`, color: '#4ade80', x: 690 },
+      ];
+      cards.forEach((c) => {
+        ctx.fillStyle = '#1f2320';
+        ctx.roundRect(c.x, 148, 288, 340, 16);
+        ctx.fill();
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        ctx.font = '800 24px -apple-system, sans-serif';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(c.title, c.x + 144, 210);
+
+        ctx.font = '900 72px Georgia, serif';
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.value, c.x + 144, 340);
+      });
+    }
+
+    ctx.fillStyle = '#1c1917';
+    ctx.roundRect(42, 536, w - 84, 58, 12);
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.font = '800 24px -apple-system, sans-serif';
+    ctx.fillStyle = '#fef3c7';
+    ctx.textAlign = 'center';
+    ctx.fillText('SHOOT THE "PLAY AGAIN" PADDLE ABOVE FOR A NEW MATCH!', w / 2, 565);
+
+    this.resultsTex.needsUpdate = true;
+  }
+
   _buildTarget() {
     this.targetGroup = new THREE.Group();
     this.targetGroup.position.set(0.94, 0, 0.04);
     this.group.add(this.targetGroup);
 
     // Painted wooden bullseye canvas texture on the front face of the wooden paddle
-    const pCanvas = document.createElement('canvas');
-    pCanvas.width = 256;
-    pCanvas.height = 256;
-    const pCtx = pCanvas.getContext('2d');
-    pCtx.fillStyle = '#e7d5b2';
-    pCtx.fillRect(0, 0, 256, 256);
-    [
-      [120, '#991b1b'],
-      [88, '#f3e5c8'],
-      [56, '#991b1b'],
-      [26, '#f59e0b'],
-    ].forEach(([r, col]) => {
-      pCtx.beginPath();
-      pCtx.arc(128, 128, r, 0, Math.PI * 2);
-      pCtx.fillStyle = col;
-      pCtx.fill();
-    });
-    const pTex = new THREE.CanvasTexture(pCanvas);
+    let pTex = new THREE.Texture();
+    if (typeof document !== 'undefined') {
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 256;
+      pCanvas.height = 256;
+      const pCtx = pCanvas.getContext('2d');
+      pCtx.fillStyle = '#e7d5b2';
+      pCtx.fillRect(0, 0, 256, 256);
+      [
+        [120, '#991b1b'],
+        [88, '#f3e5c8'],
+        [56, '#991b1b'],
+        [26, '#f59e0b'],
+      ].forEach(([r, col]) => {
+        pCtx.beginPath();
+        pCtx.arc(128, 128, r, 0, Math.PI * 2);
+        pCtx.fillStyle = col;
+        pCtx.fill();
+      });
+      pTex = new THREE.CanvasTexture(pCanvas);
+    }
 
     const paddleClone = getModel('bullseye_paddle') ? getModel('bullseye_paddle').clone(true) : null;
     if (paddleClone) {
@@ -137,11 +352,17 @@ export class Scoreboard {
     this.targetGroup.add(faceDisc);
 
     // Suspended wooden plank label beneath paddle
-    this.targetLabelCanvas = document.createElement('canvas');
-    this.targetLabelCanvas.width = 512;
-    this.targetLabelCanvas.height = 128;
-    this.targetLabelCtx = this.targetLabelCanvas.getContext('2d');
-    this.targetLabelTex = new THREE.CanvasTexture(this.targetLabelCanvas);
+    if (typeof document !== 'undefined') {
+      this.targetLabelCanvas = document.createElement('canvas');
+      this.targetLabelCanvas.width = 512;
+      this.targetLabelCanvas.height = 128;
+      this.targetLabelCtx = this.targetLabelCanvas.getContext('2d');
+      this.targetLabelTex = new THREE.CanvasTexture(this.targetLabelCanvas);
+    } else {
+      this.targetLabelCanvas = null;
+      this.targetLabelCtx = null;
+      this.targetLabelTex = new THREE.Texture();
+    }
 
     const labelMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.46, 0.12),
@@ -176,6 +397,7 @@ export class Scoreboard {
 
   updateTargetLabel(text) {
     const ctx = this.targetLabelCtx;
+    if (!ctx) return;
     ctx.clearRect(0, 0, 512, 128);
 
     ctx.fillStyle = '#2d1c10';
@@ -291,7 +513,9 @@ export class Scoreboard {
       this.score = score;
       if (this.score > this.highScore) {
         this.highScore = this.score;
-        localStorage.setItem('timberline_gallery_high', this.highScore.toString());
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('timberline_gallery_high', this.highScore.toString());
+        }
       }
       changed = true;
     }
@@ -312,6 +536,7 @@ export class Scoreboard {
 
   render() {
     const ctx = this.ctx;
+    if (!ctx) return;
     const w = 1024;
     const h = 352;
 

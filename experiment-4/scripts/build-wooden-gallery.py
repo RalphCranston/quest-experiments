@@ -244,6 +244,39 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
                 q.append((cy, cx + 1))
 
     adj_bg = np.zeros((h, w), dtype=bool)
+    if bg_mode == "white_holes":
+        # Punch out enclosed pure-white pockets (e.g. gaps between vines, leaves, branches, limbs)
+        hole_seeds = (cmin > 0.90) & (diff < 0.065) & (~visited)
+        hole_seen = np.zeros((h, w), dtype=bool)
+        ys_s, xs_s = np.where(hole_seeds)
+        for sy, sx in zip(ys_s.tolist(), xs_s.tolist()):
+            if visited[sy, sx] or hole_seen[sy, sx]:
+                continue
+            hq = deque([(sy, sx)])
+            hole_seen[sy, sx] = True
+            comp = [(sy, sx)]
+            while hq:
+                cy, cx = hq.popleft()
+                if cy > 0 and not visited[cy - 1, cx] and not hole_seen[cy - 1, cx] and is_bg_candidate[cy - 1, cx]:
+                    hole_seen[cy - 1, cx] = True
+                    hq.append((cy - 1, cx))
+                    comp.append((cy - 1, cx))
+                if cy + 1 < h and not visited[cy + 1, cx] and not hole_seen[cy + 1, cx] and is_bg_candidate[cy + 1, cx]:
+                    hole_seen[cy + 1, cx] = True
+                    hq.append((cy + 1, cx))
+                    comp.append((cy + 1, cx))
+                if cx > 0 and not visited[cy, cx - 1] and not hole_seen[cy, cx - 1] and is_bg_candidate[cy, cx - 1]:
+                    hole_seen[cy, cx - 1] = True
+                    hq.append((cy, cx - 1))
+                    comp.append((cy, cx - 1))
+                if cx + 1 < w and not visited[cy, cx + 1] and not hole_seen[cy, cx + 1] and is_bg_candidate[cy, cx + 1]:
+                    hole_seen[cy, cx + 1] = True
+                    hq.append((cy, cx + 1))
+                    comp.append((cy, cx + 1))
+            if len(comp) >= 20:
+                for cy, cx in comp:
+                    visited[cy, cx] = True
+
     adj_bg[1:, :] |= visited[:-1, :]
     adj_bg[:-1, :] |= visited[1:, :]
     adj_bg[:, 1:] |= visited[:, :-1]
@@ -270,9 +303,11 @@ def isolate_cutout_png(raw_name, out_name, max_dim=768, bg_mode="white"):
         red_excess = rgb[:, :, 0] - rgb[:, :, 1]
         despill = rim_px & (red_excess > 0.0)
         rgb[:, :, 0] = np.where(despill, rgb[:, :, 1], rgb[:, :, 0])
-    elif bg_mode == "white":
-        # Erode 1px bright pale halo pixels cleanly around dark pine needles/fur
-        white_fringe = edge_px & (lum > 0.70) & (sat < 0.20)
+    elif bg_mode in ("white", "white_holes"):
+        # Erode 1px bright pale halo pixels cleanly around dark pine needles/fur/vines
+        fringe_lum = 0.72 if bg_mode == "white_holes" else 0.70
+        fringe_sat = 0.22 if bg_mode == "white_holes" else 0.20
+        white_fringe = edge_px & (lum > fringe_lum) & (sat < fringe_sat)
         visited = visited | white_fringe
 
     alpha = np.where(visited, 0.0, 1.0).astype(np.float32)
@@ -605,7 +640,7 @@ def build_smooth_cutout(
     height_m,
     thickness_m,
     slice_tree,
-    add_hinge=True,
+    add_hinge=False,
     butterfly_wing_pivots=False,
     iso=0.45,
     blur_iters=2,
@@ -1224,48 +1259,48 @@ if __name__ == "__main__":
     # 1. Isolate ALL 28 painted-wood cutouts (9 Temperate + 8 Snowy Mountain + 8 Tropical Jungle + 3 Bonus Swarm)
     cutout_jobs = [
         # Temperate biome
-        ("cutout_buck_raw.jpg", "cutout_buck.png", 768, "white"),
-        ("cutout_doe_raw.jpg", "cutout_doe.png", 768, "white"),
-        ("cutout_squirrel_raw.jpg", "cutout_squirrel.png", 512, "white"),
-        ("cutout_rabbit_raw.jpg", "cutout_rabbit.png", 512, "white"),
-        ("cutout_bear_charge_raw.jpg", "cutout_bear_charge.png", 768, "white"),
-        ("cutout_bear_maul_raw.jpg", "cutout_bear_maul.png", 768, "white"),
-        ("scenery_pine_raw.jpg", "scenery_pine.png", 768, "white"),
-        ("scenery_cedar_raw.jpg", "scenery_cedar.png", 768, "white"),
-        ("scenery_stump_bush_raw.jpg", "scenery_stump_bush.png", 512, "white"),
-        ("scenery_log_rock_raw.jpg", "scenery_log_rock.png", 512, "white"),
+        ("cutout_buck_raw.jpg", "cutout_buck.png", 768, "white_holes"),
+        ("cutout_doe_raw.jpg", "cutout_doe.png", 768, "white_holes"),
+        ("cutout_squirrel_raw.jpg", "cutout_squirrel.png", 512, "white_holes"),
+        ("cutout_rabbit_raw.jpg", "cutout_rabbit.png", 512, "white_holes"),
+        ("cutout_bear_charge_raw.jpg", "cutout_bear_charge.png", 768, "white_holes"),
+        ("cutout_bear_maul_raw.jpg", "cutout_bear_maul.png", 768, "white_holes"),
+        ("scenery_pine_raw.jpg", "scenery_pine.png", 768, "white_holes"),
+        ("scenery_cedar_raw.jpg", "scenery_cedar.png", 768, "white_holes"),
+        ("scenery_stump_bush_raw.jpg", "scenery_stump_bush.png", 512, "white_holes"),
+        ("scenery_log_rock_raw.jpg", "scenery_log_rock.png", 512, "white_holes"),
         # Snowy High Mountain biome
-        ("cutout_ibex_male_raw.jpg", "cutout_ibex_male.png", 768, "white"),
-        ("cutout_ibex_female_raw.jpg", "cutout_ibex_female.png", 768, "white"),
-        ("cutout_hawk_raw.jpg", "cutout_hawk.png", 512, "white"),
-        ("cutout_marmot_raw.jpg", "cutout_marmot.png", 512, "white"),
+        ("cutout_ibex_male_raw.jpg", "cutout_ibex_male.png", 768, "white_holes"),
+        ("cutout_ibex_female_raw.jpg", "cutout_ibex_female.png", 768, "white_holes"),
+        ("cutout_hawk_raw.jpg", "cutout_hawk.png", 512, "white_holes"),
+        ("cutout_marmot_raw.jpg", "cutout_marmot.png", 512, "white_holes"),
         ("cutout_yeti_charge_raw.jpg", "cutout_yeti_charge.png", 768, "white"),
         ("cutout_yeti_maul_raw.jpg", "cutout_yeti_maul.png", 768, "white"),
         ("scenery_snow_pine_raw.jpg", "scenery_snow_pine.png", 768, "white_snow"),
         ("scenery_snow_boulder_raw.jpg", "scenery_snow_boulder.png", 512, "white"),
         # Tropical Jungle biome
-        ("cutout_boar_male_raw.jpg", "cutout_boar_male.png", 768, "white"),
-        ("cutout_boar_female_raw.jpg", "cutout_boar_female.png", 768, "white"),
-        ("cutout_monkey_raw.jpg", "cutout_monkey.png", 512, "white"),
-        ("cutout_snake_raw.jpg", "cutout_snake.png", 512, "white"),
-        ("cutout_gorilla_charge_raw.jpg", "cutout_gorilla_charge.png", 768, "white"),
-        ("cutout_gorilla_maul_raw.jpg", "cutout_gorilla_maul.png", 768, "white"),
-        ("scenery_jungle_tree_raw.jpg", "scenery_jungle_tree.png", 768, "white"),
-        ("scenery_jungle_bush_raw.jpg", "scenery_jungle_bush.png", 512, "white"),
+        ("cutout_boar_male_raw.jpg", "cutout_boar_male.png", 768, "white_holes"),
+        ("cutout_boar_female_raw.jpg", "cutout_boar_female.png", 768, "white_holes"),
+        ("cutout_monkey_raw.jpg", "cutout_monkey.png", 512, "white_holes"),
+        ("cutout_snake_raw.jpg", "cutout_snake.png", 512, "white_holes"),
+        ("cutout_gorilla_charge_raw.jpg", "cutout_gorilla_charge.png", 768, "white_holes"),
+        ("cutout_gorilla_maul_raw.jpg", "cutout_gorilla_maul.png", 768, "white_holes"),
+        ("scenery_jungle_tree_raw.jpg", "scenery_jungle_tree.png", 768, "white_holes"),
+        ("scenery_jungle_bush_raw.jpg", "scenery_jungle_bush.png", 512, "white_holes"),
         # Weather Bonus Swarm Critters
-        ("cutout_frog_raw.jpg", "cutout_frog.png", 512, "white"),
+        ("cutout_frog_raw.jpg", "cutout_frog.png", 512, "white_holes"),
         ("cutout_snow_hare_raw.jpg", "cutout_snow_hare.png", 512, "chroma_green"),
-        ("cutout_morpho_raw.jpg", "cutout_morpho.png", 512, "white"),
+        ("cutout_morpho_raw.jpg", "cutout_morpho.png", 512, "white_holes"),
         # Underwater Reef biome & Abyssal Bonus
         ("cutout_shark_raw.jpg", "cutout_shark.png", 768, "chroma_green"),
         ("cutout_dolphin_raw.jpg", "cutout_dolphin.png", 768, "chroma_green"),
-        ("cutout_crab_raw.jpg", "cutout_crab.png", 512, "white"),
-        ("cutout_eel_raw.jpg", "cutout_eel.png", 512, "white"),
+        ("cutout_crab_raw.jpg", "cutout_crab.png", 512, "white_holes"),
+        ("cutout_eel_raw.jpg", "cutout_eel.png", 512, "white_holes"),
         ("cutout_barracuda_raw.jpg", "cutout_barracuda.png", 512, "chroma_green"),
-        ("cutout_kraken_charge_raw.jpg", "cutout_kraken_charge.png", 768, "white"),
-        ("cutout_kraken_maul_raw.jpg", "cutout_kraken_maul.png", 768, "white"),
-        ("scenery_kelp_raw.jpg", "scenery_kelp.png", 768, "white"),
-        ("scenery_coral_raw.jpg", "scenery_coral.png", 512, "white"),
+        ("cutout_kraken_charge_raw.jpg", "cutout_kraken_charge.png", 768, "white_holes"),
+        ("cutout_kraken_maul_raw.jpg", "cutout_kraken_maul.png", 768, "white_holes"),
+        ("scenery_kelp_raw.jpg", "scenery_kelp.png", 768, "white_holes"),
+        ("scenery_coral_raw.jpg", "scenery_coral.png", 512, "white_holes"),
         ("cutout_jellyfish_raw.jpg", "cutout_jellyfish.png", 512, "chroma_magenta"),
         ("cutout_anglerfish_raw.jpg", "cutout_anglerfish.png", 512, "chroma_magenta"),
     ]

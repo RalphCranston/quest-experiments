@@ -611,6 +611,7 @@ function selectStartBiome(biome) {
     btnBiomeUnderwater.classList.toggle('active', selectedStartBiome === 'underwater');
 
   if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
+    if (scoreboard) scoreboard.hideFinalResults();
     applyBiomePresentation(selectedStartBiome);
     if (network.isHost) {
       populateIdlePreview();
@@ -637,6 +638,7 @@ function selectStartBiome(biome) {
 function startMatch() {
   if (!network.isHost) return;
   if (bearMaulScare) bearMaulScare.reset();
+  if (scoreboard) scoreboard.hideFinalResults();
   playerScores = { 1: 0, 2: 0, 3: 0 };
   playerPops = { 1: 0, 2: 0, 3: 0 };
 
@@ -1028,19 +1030,23 @@ function finishMatch() {
 
   let winText;
   if (network.isMultiplayer) {
-    let topScore = -99999;
-    let winnerId = 1;
-    network.activePlayers.forEach((pid) => {
-      const s = playerScores[pid] || 0;
-      if (s > topScore) {
-        topScore = s;
-        winnerId = pid;
-      }
-    });
-    winText = `P${winnerId} WINS WITH ${topScore} PTS!`;
+    const standings = network.activePlayers
+      .map((pid) => ({ pid, score: playerScores[pid] || 0 }))
+      .sort((a, b) => b.score - a.score || a.pid - b.pid);
+    const topScore = standings[0]?.score ?? 0;
+    const tied = standings.filter((p) => p.score === topScore);
+    const allSummary = network.activePlayers
+      .map((pid) => `P${pid}: ${playerScores[pid] || 0}`)
+      .join(' | ');
+    winText =
+      tied.length > 1
+        ? `TIE (${tied.map((p) => `P${p.pid}`).join('&')})! • ${allSummary}`
+        : `P${standings[0].pid} WINS! • ${allSummary}`;
   } else {
     const s = playerScores[1] || 0;
-    winText = `GALLERY COMPLETE! SCORE: ${s} (BEST: ${scoreboard.highScore})`;
+    const hits = playerPops[1] || 0;
+    const best = Math.max(scoreboard.highScore, s);
+    winText = `SCORE: ${s} (${hits} HITS) • BEST: ${best}`;
   }
 
   scoreboard.setTargetVisible(true, 'PLAY AGAIN', 2.0);
@@ -1054,6 +1060,14 @@ function finishMatch() {
     statusText: winText,
     statusColor: '#fbbf24',
   });
+  scoreboard.showFinalResults({
+    isMultiplayer: network.isMultiplayer,
+    activePlayers: network.activePlayers,
+    scores: playerScores,
+    pops: playerPops,
+    localPlayerId: network.playerId,
+    highScore: scoreboard.highScore,
+  });
 
   network.broadcast({
     type: 'state',
@@ -1062,6 +1076,7 @@ function finishMatch() {
     roundTimer: 0,
     scores: playerScores,
     pops: playerPops,
+    activePlayers: network.activePlayers,
     statusText: winText,
     statusColor: '#fbbf24',
     roundHeader: 'MATCH COMPLETE',
@@ -1191,6 +1206,14 @@ function executeFx(fx) {
       fx.kind === 'yeti' ||
       fx.kind === 'gorilla' ||
       fx.kind === 'kraken';
+    const isUnderwaterCreature =
+      fx.kind === 'shark' ||
+      fx.kind === 'dolphin' ||
+      fx.kind === 'crab' ||
+      fx.kind === 'eel' ||
+      fx.kind === 'barracuda' ||
+      fx.kind === 'jellyfish' ||
+      fx.kind === 'anglerfish';
     const isSwarm =
       fx.kind === 'frog' ||
       fx.kind === 'snow_hare' ||
@@ -1216,13 +1239,17 @@ function executeFx(fx) {
       if (fx.kind === 'kraken') sound.playUnderwaterExplosion();
     } else if (fx.kind === 'shark') {
       sound.playUnderwaterExplosion();
-      sound.playWoodShatter();
+      sound.playUnderwaterWoodCrack(1.0);
+    } else if (isUnderwaterCreature) {
+      sound.playUnderwaterWoodCrack(1.0);
     } else if (isSwarm) {
       sound.playWoodCrack();
     } else {
       sound.playWoodShatter();
     }
-    sound.playWoodClatter();
+    if (!isUnderwaterCreature && currentBiome !== 'underwater') {
+      sound.playWoodClatter();
+    }
     sound.playAnimalDeath(fx.kind);
     if (
       fx.kind === 'doe' ||
@@ -1239,10 +1266,19 @@ function executeFx(fx) {
       sound.playBonusDing();
     }
   } else if (fx.fxType === 'wound') {
+    const isUnderwaterCreature =
+      fx.kind === 'shark' ||
+      fx.kind === 'dolphin' ||
+      fx.kind === 'crab' ||
+      fx.kind === 'eel' ||
+      fx.kind === 'barracuda' ||
+      fx.kind === 'jellyfish' ||
+      fx.kind === 'anglerfish';
     particles.spawnWoodSplinters(point, dir, 18, 7, 0.95);
     particles.spawnSawdustPuff(point, 5);
     if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#f59e0b');
-    if (fx.sound === 'wood_shatter') sound.playWoodShatter();
+    if (isUnderwaterCreature) sound.playUnderwaterWoodCrack(0.92);
+    else if (fx.sound === 'wood_shatter') sound.playWoodShatter();
     else sound.playWoodCrack();
   } else if (fx.fxType === 'tracer' && fx.origin && fx.hitPoint) {
     const cfg = PLAYER_CONFIGS[fx.playerId] || PLAYER_CONFIGS[1];
@@ -1476,6 +1512,18 @@ network.onStateSnapshot = (snap) => {
         statusText: snap.statusText,
         statusColor: snap.statusColor || '#f5d08a',
       });
+      if (gameState === 'MATCH_COMPLETE') {
+        scoreboard.showFinalResults({
+          isMultiplayer: network.isMultiplayer,
+          activePlayers: snap.activePlayers || network.activePlayers,
+          scores: playerScores,
+          pops: playerPops,
+          localPlayerId: network.playerId,
+          highScore: scoreboard.highScore,
+        });
+      } else {
+        scoreboard.hideFinalResults();
+      }
     }
     return;
   }
