@@ -72,6 +72,9 @@ class SoundEngine {
     this.proceduralAmbienceActive = false;
     this.proceduralWindSource = null;
     this.proceduralWindGain = null;
+    this.ambienceBaseGain = 0.88;
+    this.abyssAmbienceBaseGain = 0.76;
+    this.ambienceLevel = 'normal';
 
     this.weatherMode = 'none';
     this.weatherSource = null;
@@ -145,11 +148,11 @@ class SoundEngine {
         .then(() => {
           if (this.isAmbienceRunning && this.weatherMode === 'none') {
             if (!this.currentAmbienceSource) {
-              this._startAmbienceTrack(this.activeBiome, 0.55, 0.8);
+              this._startAmbienceTrack(this.activeBiome, this._getAmbienceGain(false), 0.8);
             } else if (this.currentAmbienceGain) {
               const now = this.ctx.currentTime;
               this.currentAmbienceGain.gain.cancelScheduledValues(now);
-              this.currentAmbienceGain.gain.setValueAtTime(0.55, now);
+              this.currentAmbienceGain.gain.setValueAtTime(this._getAmbienceGain(false), now);
             }
           }
         })
@@ -177,7 +180,15 @@ class SoundEngine {
             this.isAmbienceRunning &&
             (!this.currentAmbienceSource || this.proceduralAmbienceActive)
           ) {
-            this._startAmbienceTrack(this.activeBiome, this.weatherMode === 'none' ? 0.55 : 0.05, 0.8);
+            this._startAmbienceTrack(
+              this.activeBiome,
+              this.weatherMode === 'none'
+                ? this._getAmbienceGain(false)
+                : this.weatherMode === 'abyss'
+                  ? this._getAmbienceGain(true)
+                  : 0.05,
+              0.8
+            );
           }
         })
         .catch(() => {
@@ -254,10 +265,56 @@ class SoundEngine {
       this.currentAmbienceSource = null;
     }
 
-    this._startAmbienceTrack(biome, this.weatherMode === 'none' ? 0.55 : 0.05, fadeDuration);
+    this._startAmbienceTrack(biome, this.weatherMode === 'none' ? this._getAmbienceGain(false) : 0.05, fadeDuration);
   }
 
-  _startAmbienceTrack(biome = 'temperate', targetGain = 0.55, fadeDuration = 1.0) {
+  _getAmbienceGain(isAbyss = false) {
+    const mult = this.ambienceLevel === 'mute' ? 0.0 : this.ambienceLevel === 'loud' ? 1.2 : 1.0;
+    const base = isAbyss ? this.abyssAmbienceBaseGain : this.ambienceBaseGain;
+    return Math.min(1.15, Math.max(0.0, base * mult));
+  }
+
+  setAmbienceLevel(level = 'normal') {
+    if (level !== 'normal' && level !== 'loud' && level !== 'mute') level = 'normal';
+    this.ambienceLevel = level;
+    if (this.ctx && this.currentAmbienceGain) {
+      const target =
+        this.weatherMode === 'none'
+          ? this._getAmbienceGain(false)
+          : this.weatherMode === 'abyss'
+            ? this._getAmbienceGain(true)
+            : level === 'mute'
+              ? 0.0
+              : 0.04;
+      const now = this.ctx.currentTime;
+      try {
+        this.currentAmbienceGain.gain.cancelScheduledValues(now);
+        this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
+        this.currentAmbienceGain.gain.linearRampToValueAtTime(target, now + 0.25);
+      } catch (_) {}
+    }
+    return this.ambienceLevel;
+  }
+
+  cycleAmbienceLevel() {
+    const next =
+      this.ambienceLevel === 'normal'
+        ? 'loud'
+        : this.ambienceLevel === 'loud'
+          ? 'mute'
+          : 'normal';
+    return this.setAmbienceLevel(next);
+  }
+
+  getAmbienceLevelLabel() {
+    return this.ambienceLevel === 'loud'
+      ? 'LOUD'
+      : this.ambienceLevel === 'mute'
+        ? 'MUTE'
+        : 'NORMAL';
+  }
+
+  _startAmbienceTrack(biome = 'temperate', targetGain = this._getAmbienceGain(false), fadeDuration = 1.0) {
     if (!this.ctx) return;
     this.isAmbienceRunning = true;
 
@@ -349,14 +406,15 @@ class SoundEngine {
     this.stopWeatherAudio(true);
     this.weatherMode = mode;
     if (mode === 'abyss') {
+      const abyssGain = this._getAmbienceGain(true);
       if (!this.currentAmbienceSource) {
-        this._startAmbienceTrack('underwater', 0.48, 0.8);
+        this._startAmbienceTrack('underwater', abyssGain, 0.8);
       } else if (this.currentAmbienceGain) {
         const now = this.ctx.currentTime;
         try {
           this.currentAmbienceGain.gain.cancelScheduledValues(now);
           this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
-          this.currentAmbienceGain.gain.linearRampToValueAtTime(0.48, now + 0.6);
+          this.currentAmbienceGain.gain.linearRampToValueAtTime(abyssGain, now + 0.6);
         } catch (_) {}
       }
       return;
@@ -443,7 +501,7 @@ class SoundEngine {
       try {
         this.currentAmbienceGain.gain.cancelScheduledValues(now);
         this.currentAmbienceGain.gain.setValueAtTime(this.currentAmbienceGain.gain.value, now);
-        this.currentAmbienceGain.gain.linearRampToValueAtTime(0.55, now + 0.7);
+        this.currentAmbienceGain.gain.linearRampToValueAtTime(this._getAmbienceGain(false), now + 0.7);
       } catch (_) {}
     }
   }

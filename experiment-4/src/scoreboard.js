@@ -61,8 +61,10 @@ export class Scoreboard {
     this.localPlayerId = 1;
     this.activePlayers = [1];
     this.roomCode = null;
+    this.playerNames = { 1: 'Player 1', 2: 'Player 2', 3: 'Player 3' };
     this.playerScores = { 1: 0, 2: 0, 3: 0 };
     this.playerPops = { 1: 0, 2: 0, 3: 0 };
+    this.isPaused = false;
 
     this.lastFlashTime = 0;
     this.needsRedraw = true;
@@ -158,6 +160,8 @@ export class Scoreboard {
     pops = {},
     localPlayerId = 1,
     highScore = this.highScore,
+    playerNames = {},
+    leaderboard = [],
   } = {}) {
     if (!this.resultsGroup) return;
     this.resultsGroup.visible = true;
@@ -179,10 +183,15 @@ export class Scoreboard {
     ctx.fillStyle = '#3c2415';
     ctx.fillRect(22, 22, w - 44, 68);
 
+    const resolveName = (pid) =>
+      (playerNames && playerNames[pid]) ||
+      this.playerNames?.[pid] ||
+      (pid === 1 ? 'Player 1' : pid === 2 ? 'Player 2' : 'Player 3');
+
     const playerMeta = {
-      1: { name: 'PLAYER 1 (HOST)', short: 'P1', color: '#fbbf24', border: '#d97706' },
-      2: { name: 'PLAYER 2 (GUEST 1)', short: 'P2', color: '#38bdf8', border: '#0284c7' },
-      3: { name: 'PLAYER 3 (GUEST 2)', short: 'P3', color: '#f472b6', border: '#db2777' },
+      1: { name: resolveName(1), short: resolveName(1), color: '#fbbf24', border: '#d97706' },
+      2: { name: resolveName(2), short: resolveName(2), color: '#38bdf8', border: '#0284c7' },
+      3: { name: resolveName(3), short: resolveName(3), color: '#f472b6', border: '#db2777' },
     };
 
     if (isMultiplayer) {
@@ -198,21 +207,21 @@ export class Scoreboard {
       const topPlayers = list.filter((p) => p.score === topScore);
       const isTie = topPlayers.length > 1;
 
-      ctx.font = '900 38px Georgia, serif';
+      ctx.font = '900 34px Georgia, serif';
       ctx.fillStyle = isTie ? '#38bdf8' : '#fbbf24';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       const bannerTitle = isTie
         ? `TIE GAME: ${topPlayers.map((p) => p.meta.short).join(' & ')} (${topScore} PTS)`
-        : `WINNER: PLAYER ${list[0].id} (${topScore} PTS)!`;
+        : `WINNER: ${list[0].meta.name.toUpperCase()} (${topScore} PTS)!`;
       ctx.fillText(bannerTitle, w / 2, 56);
 
-      ctx.font = '800 22px -apple-system, sans-serif';
+      ctx.font = '800 20px -apple-system, sans-serif';
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText('FINAL STANDINGS & ALL PLAYER SCORES', w / 2, 118);
+      ctx.fillText('MATCH STANDINGS', 286, 114);
 
-      const rowH = 114;
-      const startY = 148;
+      const rowH = 110;
+      const startY = 140;
       const gap = 16;
       const ranks = ['1ST', '2ND', '3RD'];
 
@@ -222,74 +231,123 @@ export class Scoreboard {
         const isYou = entry.id === localPlayerId;
 
         ctx.fillStyle = isWinnerRow ? 'rgba(180, 83, 9, 0.25)' : '#1e201d';
-        ctx.roundRect(42, ry, w - 84, rowH, 14);
+        ctx.roundRect(32, ry, 508, rowH, 12);
         ctx.fill();
 
         ctx.strokeStyle = isWinnerRow ? '#fbbf24' : entry.meta.border;
-        ctx.lineWidth = isWinnerRow ? 5 : 3;
+        ctx.lineWidth = isWinnerRow ? 4 : 3;
         ctx.stroke();
 
-        ctx.font = '900 34px Georgia, serif';
+        ctx.font = '900 28px Georgia, serif';
         ctx.textAlign = 'left';
         ctx.fillStyle = isWinnerRow ? '#fbbf24' : '#94a3b8';
-        ctx.fillText(ranks[idx] || `#${idx + 1}`, 72, ry + rowH / 2);
+        ctx.fillText(ranks[idx] || `#${idx + 1}`, 50, ry + rowH / 2);
 
-        ctx.font = '800 30px -apple-system, sans-serif';
+        ctx.font = '800 24px -apple-system, sans-serif';
         ctx.fillStyle = entry.meta.color;
-        const label = isYou ? `${entry.meta.name} (YOU)` : entry.meta.name;
-        ctx.fillText(label, 180, ry + 42);
+        const baseName = entry.meta.name.slice(0, 14);
+        const label = isYou ? `${baseName} (YOU)` : baseName;
+        ctx.fillText(label, 124, ry + 38);
 
-        ctx.font = '700 21px -apple-system, sans-serif';
+        ctx.font = '700 18px -apple-system, sans-serif';
         ctx.fillStyle = '#a8a29e';
-        ctx.fillText(`${entry.pops} TARGETS HIT`, 180, ry + 80);
+        ctx.fillText(`${entry.pops} HITS`, 124, ry + 76);
 
         const sStr = entry.score < 0 ? `-${Math.abs(entry.score)}` : `${entry.score}`;
-        ctx.font = '900 48px Georgia, serif';
+        ctx.font = '900 38px Georgia, serif';
         ctx.textAlign = 'right';
         ctx.fillStyle = entry.score < 0 ? '#ef4444' : entry.meta.color;
-        ctx.fillText(`${sStr} PTS`, w - 72, ry + rowH / 2);
+        ctx.fillText(`${sStr}`, 522, ry + rowH / 2);
       });
     } else {
+      const soloName = resolveName(localPlayerId || 1);
       const soloScore = scores[1] ?? scores[localPlayerId] ?? this.score ?? 0;
       const soloPops = pops[1] ?? pops[localPlayerId] ?? this.pops ?? 0;
       const best = Math.max(highScore || 0, this.highScore || 0, soloScore);
       const isNewBest = soloScore > 0 && soloScore >= best;
 
-      ctx.font = '900 40px Georgia, serif';
+      ctx.font = '900 34px Georgia, serif';
       ctx.fillStyle = '#fbbf24';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(
-        isNewBest ? 'GALLERY COMPLETE — NEW HIGH SCORE!' : 'GALLERY COMPLETE!',
+        isNewBest ? `${soloName.toUpperCase()} — NEW HIGH SCORE!` : `MATCH COMPLETE — ${soloName.toUpperCase()}`,
         w / 2,
         56
       );
 
+      ctx.font = '800 20px -apple-system, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('MATCH SUMMARY', 286, 114);
+
       const cards = [
-        { title: 'FINAL SCORE', value: `${soloScore}`, color: soloScore < 0 ? '#ef4444' : '#fbbf24', x: 46 },
-        { title: 'TARGETS HIT', value: `${soloPops}`, color: '#38bdf8', x: 368 },
-        { title: 'ALL-TIME BEST', value: `${best}`, color: '#4ade80', x: 690 },
+        { title: 'FINAL SCORE', value: `${soloScore}`, color: soloScore < 0 ? '#ef4444' : '#fbbf24', y: 140 },
+        { title: 'TARGETS HIT', value: `${soloPops}`, color: '#38bdf8', y: 266 },
+        { title: 'PERSONAL BEST', value: `${best}`, color: '#4ade80', y: 392 },
       ];
       cards.forEach((c) => {
         ctx.fillStyle = '#1f2320';
-        ctx.roundRect(c.x, 148, 288, 340, 16);
+        ctx.roundRect(32, c.y, 508, 110, 12);
         ctx.fill();
         ctx.strokeStyle = c.color;
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3;
         ctx.stroke();
 
-        ctx.font = '800 24px -apple-system, sans-serif';
+        ctx.font = '800 22px -apple-system, sans-serif';
+        ctx.textAlign = 'left';
         ctx.fillStyle = '#cbd5e1';
-        ctx.fillText(c.title, c.x + 144, 210);
+        ctx.fillText(c.title, 60, c.y + 55);
 
-        ctx.font = '900 72px Georgia, serif';
+        ctx.font = '900 48px Georgia, serif';
+        ctx.textAlign = 'right';
         ctx.fillStyle = c.color;
-        ctx.fillText(c.value, c.x + 144, 340);
+        ctx.fillText(c.value, 514, c.y + 55);
+      });
+    }
+
+    // Right column: HALL OF FAME — TOP 5 RUNNING HIGH SCORES
+    ctx.textAlign = 'center';
+    ctx.font = '800 20px -apple-system, sans-serif';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('HALL OF FAME — TOP 5 HIGH SCORES', 776, 114);
+
+    ctx.fillStyle = '#161a18';
+    ctx.roundRect(560, 140, 432, 362, 12);
+    ctx.fill();
+    ctx.strokeStyle = '#92622e';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    const top5 = Array.isArray(leaderboard) ? leaderboard.slice(0, 5) : [];
+    if (top5.length === 0) {
+      ctx.font = '700 20px -apple-system, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('NO HIGH SCORES YET', 776, 315);
+    } else {
+      top5.forEach((entry, idx) => {
+        const ey = 158 + idx * 66;
+        ctx.fillStyle = idx === 0 ? 'rgba(251, 191, 36, 0.14)' : '#1e221e';
+        ctx.roundRect(574, ey, 404, 54, 8);
+        ctx.fill();
+
+        ctx.font = '900 22px Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = idx === 0 ? '#fbbf24' : '#94a3b8';
+        ctx.fillText(`#${idx + 1}`, 590, ey + 28);
+
+        ctx.font = '800 21px -apple-system, sans-serif';
+        ctx.fillStyle = '#f5efe6';
+        ctx.fillText(String(entry.name || 'Player').slice(0, 14), 642, ey + 28);
+
+        ctx.font = '900 24px Georgia, serif';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = idx === 0 ? '#fbbf24' : '#4ade80';
+        ctx.fillText(`${entry.score}`, 962, ey + 28);
       });
     }
 
     ctx.fillStyle = '#1c1917';
-    ctx.roundRect(42, 536, w - 84, 58, 12);
+    ctx.roundRect(32, 536, w - 64, 58, 12);
     ctx.fill();
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 3;
@@ -452,6 +510,8 @@ export class Scoreboard {
     roomCode,
     scores,
     allPops,
+    playerNames,
+    isPaused,
   }) {
     let changed = false;
 
@@ -462,6 +522,28 @@ export class Scoreboard {
     if (localPlayerId !== undefined && localPlayerId !== this.localPlayerId) {
       this.localPlayerId = localPlayerId;
       changed = true;
+    }
+    if (isPaused !== undefined && Boolean(isPaused) !== this.isPaused) {
+      this.isPaused = Boolean(isPaused);
+      changed = true;
+    }
+    if (playerNames !== undefined) {
+      let differs = false;
+      for (const pid of [1, 2, 3]) {
+        const nextName = playerNames[pid] || `Player ${pid}`;
+        if (nextName !== this.playerNames[pid]) {
+          differs = true;
+          break;
+        }
+      }
+      if (differs) {
+        this.playerNames = {
+          1: playerNames[1] || this.playerNames[1] || 'Player 1',
+          2: playerNames[2] || this.playerNames[2] || 'Player 2',
+          3: playerNames[3] || this.playerNames[3] || 'Player 3',
+        };
+        changed = true;
+      }
     }
     if (activePlayers !== undefined) {
       const sameLen = activePlayers.length === this.activePlayers.length;
@@ -604,15 +686,15 @@ export class Scoreboard {
     ctx.fillStyle = '#1c1917';
     ctx.roundRect(36, 266, w - 72, 66, 10);
     ctx.fill();
-    ctx.strokeStyle = this.statusColor;
+    ctx.strokeStyle = this.isPaused ? '#fbbf24' : this.statusColor;
     ctx.lineWidth = 3;
     ctx.stroke();
 
     ctx.font = '800 24px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = this.statusColor;
+    ctx.fillStyle = this.isPaused ? '#fde047' : this.statusColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(this.statusText, w / 2, 299);
+    ctx.fillText(this.isPaused ? 'GAME PAUSED — SHOOT MENU TO RESUME' : this.statusText, w / 2, 299);
 
     this.texture.needsUpdate = true;
     this.needsRedraw = false;
@@ -623,10 +705,13 @@ export class Scoreboard {
     ctx.roundRect(36, 116, 452, 136, 10);
     ctx.fill();
 
+    const soloName = (this.playerNames?.[this.localPlayerId] || this.playerNames?.[1] || 'Player 1')
+      .slice(0, 14)
+      .toUpperCase();
     ctx.font = '700 18px -apple-system, sans-serif';
     ctx.fillStyle = '#a8a29e';
     ctx.textAlign = 'center';
-    ctx.fillText('SCORE', 262, 142);
+    ctx.fillText(`${soloName} SCORE`, 262, 142);
 
     const scoreStr =
       this.score < 0
@@ -660,9 +745,9 @@ export class Scoreboard {
 
   _renderMultiplayer(ctx) {
     const players = [
-      { id: 1, name: 'P1 [HOST]', color: '#fbbf24', border: '#d97706' },
-      { id: 2, name: 'P2 [GUEST 1]', color: '#38bdf8', border: '#0284c7' },
-      { id: 3, name: 'P3 [GUEST 2]', color: '#f472b6', border: '#db2777' },
+      { id: 1, name: this.playerNames?.[1] || 'Player 1', color: '#fbbf24', border: '#d97706' },
+      { id: 2, name: this.playerNames?.[2] || 'Player 2', color: '#38bdf8', border: '#0284c7' },
+      { id: 3, name: this.playerNames?.[3] || 'Player 3', color: '#f472b6', border: '#db2777' },
     ];
 
     let maxScore = -99999;
@@ -695,7 +780,8 @@ export class Scoreboard {
       ctx.font = '800 17px -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = isConnected ? p.color : '#78716c';
-      ctx.fillText(p.id === this.localPlayerId ? `${p.name} (YOU)` : p.name, x + colW / 2, boxY + 24);
+      const cleanName = String(p.name).slice(0, 12);
+      ctx.fillText(p.id === this.localPlayerId ? `${cleanName} (YOU)` : cleanName, x + colW / 2, boxY + 24);
 
       if (!isConnected) {
         ctx.font = '700 20px -apple-system, sans-serif';

@@ -35,6 +35,9 @@ export class VintagePistol {
     this._tmpQuat = new THREE.Quaternion();
     this._tmpHitFallback = new THREE.Vector3();
     this._tmpRayOut = { origin: this._tmpMuzzle, direction: this._tmpForward };
+    this._tmpSphere = new THREE.Sphere();
+    this._candidateMeshes = [];
+    this._meshToData = new Map();
 
     this.weaponMode = 'pistol';
     this.pistolMuzzleOffset = new THREE.Vector3(0, 0.024, -0.175);
@@ -224,7 +227,27 @@ export class VintagePistol {
     return this._tmpRayOut;
   }
 
-  fire(targets = [], startTargetHitbox = null, sceneryMeshes = []) {
+  _collectTargetHitboxesForRay(targets, ray, outMeshes, outMap = null) {
+    for (let i = 0; i < targets.length; i++) {
+      const animal = targets[i];
+      if (!animal || !animal.isAlive) continue;
+      const p = animal.group.position;
+      const r = animal.getCoarseHitRadius ? animal.getCoarseHitRadius() : 2.1;
+      this._tmpSphere.set(p, r);
+      this._tmpSphere.center.y += 0.85;
+      if (!ray.intersectsSphere(this._tmpSphere)) continue;
+
+      animal.group.updateMatrixWorld(true);
+      for (let j = 0; j < animal.hitboxes.length; j++) {
+        const hb = animal.hitboxes[j];
+        if (hb.pieceEntry && !hb.pieceEntry.intact) continue;
+        outMeshes.push(hb.mesh);
+        if (outMap) outMap.set(hb.mesh, hb);
+      }
+    }
+  }
+
+  fire(targets = [], startTargetHitbox = null, sceneryMeshes = [], menuHitboxes = [], menuOpen = false) {
     const isUzi = this.weaponMode === 'uzi';
     if (isUzi) sound.playUziShot();
     else sound.playPistolShot();
@@ -248,33 +271,40 @@ export class VintagePistol {
     this.raycaster.near = 0.1;
     this.raycaster.far = 32.0;
 
-    const candidateMeshes = [];
-    const meshToData = new Map();
+    const candidateMeshes = this._candidateMeshes;
+    const meshToData = this._meshToData;
+    candidateMeshes.length = 0;
+    meshToData.clear();
 
-    if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
-      startTargetHitbox.mesh.updateMatrixWorld(true);
-      candidateMeshes.push(startTargetHitbox.mesh);
-      meshToData.set(startTargetHitbox.mesh, startTargetHitbox);
+    if (menuHitboxes && menuHitboxes.length > 0) {
+      for (let i = 0; i < menuHitboxes.length; i++) {
+        const mh = menuHitboxes[i];
+        if (mh && mh.mesh) {
+          mh.mesh.updateMatrixWorld(true);
+          candidateMeshes.push(mh.mesh);
+          meshToData.set(mh.mesh, mh);
+        }
+      }
     }
 
-    targets.forEach((animal) => {
-      if (!animal.isAlive) return;
-      animal.group.updateMatrixWorld(true);
-      animal.hitboxes.forEach((hb) => {
-        if (hb.pieceEntry && !hb.pieceEntry.intact) return;
-        candidateMeshes.push(hb.mesh);
-        meshToData.set(hb.mesh, hb);
-      });
-    });
+    if (!menuOpen) {
+      if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
+        startTargetHitbox.mesh.updateMatrixWorld(true);
+        candidateMeshes.push(startTargetHitbox.mesh);
+        meshToData.set(startTargetHitbox.mesh, startTargetHitbox);
+      }
 
-    if (sceneryMeshes && sceneryMeshes.length > 0) {
-      sceneryMeshes.forEach((m) => {
-        if (m) {
-          m.updateMatrixWorld(true);
-          candidateMeshes.push(m);
-          meshToData.set(m, { part: 'scenery', mesh: m });
+      this._collectTargetHitboxesForRay(targets, this.raycaster.ray, candidateMeshes, meshToData);
+
+      if (sceneryMeshes && sceneryMeshes.length > 0) {
+        for (let i = 0; i < sceneryMeshes.length; i++) {
+          const m = sceneryMeshes[i];
+          if (m) {
+            candidateMeshes.push(m);
+            meshToData.set(m, { part: 'scenery', mesh: m });
+          }
         }
-      });
+      }
     }
 
     const intersects = this.raycaster.intersectObjects(candidateMeshes, false);
@@ -283,12 +313,43 @@ export class VintagePistol {
     let hitPoint = this._tmpHitFallback.copy(rayOrigin).addScaledVector(rayDir, 20.0).clone();
 
     if (intersects.length > 0) {
-      const chosenHit = intersects[0];
-      const chosenData = meshToData.get(chosenHit.object);
+      let chosenHit = intersects[0];
+      let chosenData = meshToData.get(chosenHit.object);
       hitPoint = chosenHit.point;
 
+      if (chosenData && chosenData.part === 'scenery' && chosenHit.object.userData?.isFoliageCover) {
+        for (let i = 1; i < intersects.length; i++) {
+          const nextHit = intersects[i];
+          const nextData = meshToData.get(nextHit.object);
+          if (!nextData) continue;
+          if (nextData.part === 'scenery') {
+            if (!nextHit.object.userData?.isFoliageCover) break;
+            continue;
+          }
+          if (nextData.part === 'start_target' || nextData.part === 'menu_toggle' || nextData.part === 'menu_btn') break;
+          if (
+            nextData.animal &&
+            nextData.animal.isAlive &&
+            Math.abs(nextData.animal.group.position.x) <= 6.45
+          ) {
+            chosenHit = nextHit;
+            chosenData = nextData;
+            hitPoint = nextHit.point;
+            break;
+          }
+        }
+      }
+
       if (chosenData) {
-        if (chosenData.part === 'start_target') {
+        if (chosenData.part === 'menu_toggle' || chosenData.part === 'menu_btn') {
+          hitResult = {
+            type: chosenData.part,
+            point: hitPoint,
+            direction: rayDir,
+            action: chosenData.action || null,
+            menu: chosenData.menu || null,
+          };
+        } else if (chosenData.part === 'start_target') {
           hitResult = {
             type: 'start_target',
             point: hitPoint,
@@ -348,7 +409,7 @@ export class VintagePistol {
     });
   }
 
-  update(dt, targets = [], startTargetHitbox = null, sceneryMeshes = []) {
+  update(dt, targets = [], startTargetHitbox = null, shellMeshes = [], menuHitboxes = [], menuOpen = false) {
     if (this.isRecoiling) {
       this.recoilTime += dt;
       const p = this.recoilTime / this.recoilDuration;
@@ -384,23 +445,29 @@ export class VintagePistol {
     this.raycaster.near = 0.12;
     this.raycaster.far = 22.0;
 
-    const candidateMeshes = [];
-    if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
-      startTargetHitbox.mesh.updateMatrixWorld(true);
-      candidateMeshes.push(startTargetHitbox.mesh);
-    }
-    targets.forEach((a) => {
-      if (a.isAlive) {
-        a.group.updateMatrixWorld(true);
-        a.hitboxes.forEach((hb) => {
-          if (!hb.pieceEntry || hb.pieceEntry.intact) candidateMeshes.push(hb.mesh);
-        });
+    const candidateMeshes = this._candidateMeshes;
+    candidateMeshes.length = 0;
+    if (menuHitboxes && menuHitboxes.length > 0) {
+      for (let i = 0; i < menuHitboxes.length; i++) {
+        const mh = menuHitboxes[i];
+        if (mh && mh.mesh) {
+          mh.mesh.updateMatrixWorld(true);
+          candidateMeshes.push(mh.mesh);
+        }
       }
-    });
-    if (sceneryMeshes && sceneryMeshes.length > 0) {
-      sceneryMeshes.forEach((m) => {
-        if (m) candidateMeshes.push(m);
-      });
+    }
+    if (!menuOpen) {
+      if (startTargetHitbox && startTargetHitbox.target.isTargetActive()) {
+        startTargetHitbox.mesh.updateMatrixWorld(true);
+        candidateMeshes.push(startTargetHitbox.mesh);
+      }
+      this._collectTargetHitboxesForRay(targets, this.raycaster.ray, candidateMeshes, null);
+      if (shellMeshes && shellMeshes.length > 0) {
+        for (let i = 0; i < shellMeshes.length; i++) {
+          const m = shellMeshes[i];
+          if (m) candidateMeshes.push(m);
+        }
+      }
     }
 
     const hits = this.raycaster.intersectObjects(candidateMeshes, false);

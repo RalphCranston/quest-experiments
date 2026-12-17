@@ -63,7 +63,7 @@ function extractParts(model, fallbackSize = [1, 1, 0.03], fallbackColor = 0x4b53
   return parts;
 }
 
-function buildInstancedProp(parts, transforms) {
+function buildInstancedProp(parts, transforms, userData = null) {
   const count = Math.max(1, transforms.length);
   const dummy = new THREE.Object3D();
   const meshes = [];
@@ -81,6 +81,8 @@ function buildInstancedProp(parts, transforms) {
       inst.setMatrixAt(i, dummy.matrix);
     });
     inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    if (userData) Object.assign(inst.userData, userData);
     meshes.push(inst);
   });
 
@@ -158,6 +160,7 @@ export class WoodenStage {
     const backWall = new THREE.Mesh(new THREE.PlaneGeometry(hallW, height), this.backMat);
     backWall.position.set(0, height * 0.5, backZ);
     backWall.receiveShadow = true;
+    backWall.userData.isWallShell = true;
     this.group.add(backWall);
     this.shellMeshes.push(backWall);
 
@@ -171,6 +174,7 @@ export class WoodenStage {
     leftWall.rotation.y = Math.PI / 2;
     leftWall.position.set(minX, height * 0.5, (frontZ + backZ) * 0.5);
     leftWall.receiveShadow = true;
+    leftWall.userData.isWallShell = true;
     this.group.add(leftWall);
     this.shellMeshes.push(leftWall);
 
@@ -178,6 +182,7 @@ export class WoodenStage {
     rightWall.rotation.y = -Math.PI / 2;
     rightWall.position.set(maxX, height * 0.5, (frontZ + backZ) * 0.5);
     rightWall.receiveShadow = true;
+    rightWall.userData.isWallShell = true;
     this.group.add(rightWall);
     this.shellMeshes.push(rightWall);
 
@@ -200,6 +205,7 @@ export class WoodenStage {
     const floorMesh = new THREE.Mesh(floorGeom, this.floorMat);
     floorMesh.position.set(0, 0, centerZ);
     floorMesh.receiveShadow = true;
+    floorMesh.userData.isWallShell = true;
     this.group.add(floorMesh);
     this.shellMeshes.push(floorMesh);
 
@@ -212,7 +218,9 @@ export class WoodenStage {
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(hallW, hallD), this.ceilMat);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, height, centerZ);
+    ceiling.userData.isWallShell = true;
     this.group.add(ceiling);
+    this.shellMeshes.push(ceiling);
   }
 
   _buildTrussesAndLanterns() {
@@ -410,11 +418,11 @@ export class WoodenStage {
       { x: 4.2, z: -18.5, s: 1.15, ry: -0.05 },
     ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
 
-    buildInstancedProp(pineParts, pinePlacements).forEach((inst) => {
+    buildInstancedProp(pineParts, pinePlacements, { isFoliageCover: true }).forEach((inst) => {
       this.temperatePropsGroup.add(inst);
       this.temperateScenery.push(inst);
     });
-    buildInstancedProp(cedarParts, cedarPlacements).forEach((inst) => {
+    buildInstancedProp(cedarParts, cedarPlacements, { isFoliageCover: true }).forEach((inst) => {
       this.temperatePropsGroup.add(inst);
       this.temperateScenery.push(inst);
     });
@@ -466,7 +474,7 @@ export class WoodenStage {
       { x: 4.4, z: -18.5, s: 1.14, ry: -0.06 },
     ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
 
-    buildInstancedProp(snowPineParts, snowPinePlacements).forEach((inst) => {
+    buildInstancedProp(snowPineParts, snowPinePlacements, { isFoliageCover: true }).forEach((inst) => {
       this.mountainPropsGroup.add(inst);
       this.mountainScenery.push(inst);
     });
@@ -506,7 +514,7 @@ export class WoodenStage {
       { x: 4.2, z: -18.5, s: 1.15, ry: -0.05 },
     ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
 
-    buildInstancedProp(jungleTreeParts, jungleTreePlacements).forEach((inst) => {
+    buildInstancedProp(jungleTreeParts, jungleTreePlacements, { isFoliageCover: true }).forEach((inst) => {
       this.junglePropsGroup.add(inst);
       this.jungleScenery.push(inst);
     });
@@ -546,7 +554,7 @@ export class WoodenStage {
       { x: 4.2, z: -18.5, s: 1.15, ry: -0.04 },
     ].map((p) => ({ x: p.x, y: getStageFloorY(p.z), z: p.z, ry: p.ry, sx: p.s, sy: p.s, sz: 1 }));
 
-    buildInstancedProp(kelpParts, kelpPlacements).forEach((inst) => {
+    buildInstancedProp(kelpParts, kelpPlacements, { isFoliageCover: true }).forEach((inst) => {
       this.underwaterPropsGroup.add(inst);
       this.underwaterScenery.push(inst);
     });
@@ -699,6 +707,10 @@ export class WoodenStage {
         : isMtn
           ? new THREE.FogExp2(0x1b242f, 0.014)
           : new THREE.FogExp2(0x1a130d, 0.015);
+  }
+
+  getShellMeshes() {
+    return this.shellMeshes;
   }
 
   getSceneryMeshes() {

@@ -27,6 +27,7 @@ export class NetworkManager {
     this.onPose = () => {};
     this.onShot = () => {};
     this.onFx = () => {};
+    this.onPlayerName = () => {};
   }
 
   initSolo() {
@@ -126,8 +127,11 @@ export class NetworkManager {
       if (data.type === 'shot') {
         this.onShot({ ...data, playerId: assignedSlot });
       } else if (data.type === 'pose') {
-        this.onPose({ ...data, playerId: assignedSlot });
-        this.broadcastToOthers(assignedSlot, data);
+        const poseMsg = { ...data, playerId: assignedSlot };
+        this.onPose(poseMsg);
+        this.broadcastToOthers(assignedSlot, poseMsg, { dropIfCongested: true });
+      } else if (data.type === 'player_name') {
+        this.onPlayerName({ playerId: assignedSlot, name: data.name });
       }
     });
 
@@ -213,23 +217,48 @@ export class NetworkManager {
     });
   }
 
-  broadcast(data) {
+  _canSend(conn, dropIfCongested = false) {
+    if (!conn || !conn.open) return false;
+    if (dropIfCongested) {
+      const dc = conn.dataChannel || conn._dc;
+      if (dc && typeof dc.bufferedAmount === 'number' && dc.bufferedAmount > 24576) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  broadcast(data, { dropIfCongested = false } = {}) {
     if (!this.isHost) return;
     this.guestConnections.forEach((conn) => {
-      if (conn && conn.open) conn.send(data);
+      if (this._canSend(conn, dropIfCongested)) conn.send(data);
     });
   }
 
-  broadcastToOthers(excludePlayerId, data) {
+  broadcastToOthers(excludePlayerId, data, { dropIfCongested = false } = {}) {
     if (!this.isHost) return;
     this.guestConnections.forEach((conn, playerId) => {
-      if (playerId !== excludePlayerId && conn && conn.open) conn.send(data);
+      if (playerId !== excludePlayerId && this._canSend(conn, dropIfCongested)) conn.send(data);
     });
   }
 
-  sendToHost(data) {
-    if (this.hostConnection && this.hostConnection.open) {
+  sendToHost(data, { dropIfCongested = false } = {}) {
+    if (this._canSend(this.hostConnection, dropIfCongested)) {
       this.hostConnection.send(data);
+    }
+  }
+
+  sendPose(data) {
+    if (this.isHost) {
+      this.broadcast(data, { dropIfCongested: true });
+    } else {
+      this.sendToHost(data, { dropIfCongested: true });
+    }
+  }
+
+  sendPlayerName(name) {
+    if (!this.isHost) {
+      this.sendToHost({ type: 'player_name', name });
     }
   }
 

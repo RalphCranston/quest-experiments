@@ -187,17 +187,26 @@ export class WoodenBear {
   _buildBulbs() {
     // Pear-shaped Edison incandescent glass envelope oriented forward (+Z)
     const pearPts = [
-      new THREE.Vector2(0.024, 0.0),
-      new THREE.Vector2(0.029, 0.018),
-      new THREE.Vector2(0.046, 0.042),
-      new THREE.Vector2(0.066, 0.068),
-      new THREE.Vector2(0.068, 0.092),
-      new THREE.Vector2(0.052, 0.114),
-      new THREE.Vector2(0.024, 0.125),
-      new THREE.Vector2(0.0, 0.128),
+      new THREE.Vector2(0.028, 0.0),
+      new THREE.Vector2(0.034, 0.021),
+      new THREE.Vector2(0.053, 0.048),
+      new THREE.Vector2(0.076, 0.078),
+      new THREE.Vector2(0.078, 0.106),
+      new THREE.Vector2(0.060, 0.131),
+      new THREE.Vector2(0.028, 0.143),
+      new THREE.Vector2(0.0, 0.145),
     ];
     this._bulbSphereGeom = new THREE.LatheGeometry(pearPts, 12);
     this._bulbSphereGeom.rotateX(Math.PI / 2);
+
+    this._bulbHitGeom = new THREE.SphereGeometry(0.19, 10, 8);
+    this._bulbHitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
+    this._bulbResources.push(this._bulbHitGeom, this._bulbHitMat);
 
     this._socketGeom = new THREE.CylinderGeometry(0.038, 0.044, 0.018, 10);
     this._socketGeom.rotateX(Math.PI / 2);
@@ -287,9 +296,14 @@ export class WoodenBear {
 
       const haloSprite = new THREE.Sprite(haloMat);
       haloSprite.name = `${spec.name}_halo`;
-      haloSprite.position.z = 0.072;
-      haloSprite.scale.set(0.38, 0.38, 1);
+      haloSprite.position.z = 0.078;
+      haloSprite.scale.set(0.42, 0.42, 1);
       bulbRoot.add(haloSprite);
+
+      const hitMesh = new THREE.Mesh(this._bulbHitGeom, this._bulbHitMat);
+      hitMesh.name = `${spec.name}_hit`;
+      hitMesh.position.z = 0.075;
+      bulbRoot.add(hitMesh);
 
       this.cutoutRoot.add(bulbRoot);
       this.bulbs.push({
@@ -297,6 +311,7 @@ export class WoodenBear {
         name: spec.name,
         root: bulbRoot,
         glassMesh,
+        hitMesh,
         filamentMesh,
         haloSprite,
         intact: true,
@@ -383,13 +398,14 @@ export class WoodenBear {
 
   applyBulbMask(mask) {
     const cleanMask = typeof mask === 'number' ? mask : 31;
-    if (cleanMask === this.bulbMask && (!cleanMask || !this.isAlive)) return;
+    if (cleanMask === this.bulbMask) return;
     this.bulbMask = cleanMask;
     let remaining = 0;
     this.bulbs.forEach((b) => {
       const lit = (cleanMask & b.bit) !== 0;
       b.intact = lit;
       b.glassMesh.visible = lit;
+      if (b.hitMesh) b.hitMesh.visible = lit;
       if (b.filamentMesh) b.filamentMesh.visible = lit;
       if (b.haloSprite) b.haloSprite.visible = lit;
       if (lit) remaining++;
@@ -412,7 +428,7 @@ export class WoodenBear {
     this.bulbs.forEach((b) => {
       if (!b.intact) return;
       this.hitboxes.push({
-        mesh: b.glassMesh,
+        mesh: b.hitMesh || b.glassMesh,
         part: 'bulb',
         pieceName: b.name,
         pieceEntry: b,
@@ -452,6 +468,7 @@ export class WoodenBear {
     if (struckBulb) {
       struckBulb.intact = false;
       struckBulb.glassMesh.visible = false;
+      if (struckBulb.hitMesh) struckBulb.hitMesh.visible = false;
       if (struckBulb.filamentMesh) struckBulb.filamentMesh.visible = false;
       if (struckBulb.haloSprite) struckBulb.haloSprite.visible = false;
       this.bulbMask &= ~struckBulb.bit;
@@ -538,6 +555,97 @@ export class WoodenBear {
       sound: 'metal_hit',
       kind: this.kind,
     };
+  }
+
+  getCoarseHitRadius() {
+    return 2.35;
+  }
+
+  applyNetworkSnapshot(e, isInitial = false) {
+    if (!this._net) {
+      this._net = {
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        hx: 0,
+        rz: 0,
+        lastSnapTime: 0,
+        initialized: false,
+      };
+    }
+
+    const isFalling = Boolean(e.f ?? e.isFalling);
+    const fallAngle = e.fa ?? e.fallAngle;
+    const targetHx = isFalling && fallAngle !== undefined ? fallAngle : e.hx ?? 0;
+    const targetRz = e.rz ?? 0;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dx = e.x - this.group.position.x;
+    const dy = e.y - this.group.position.y;
+    const dz = e.z - this.group.position.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
+
+    if (isInitial || !this._net.initialized || distSq > 9.0) {
+      this.group.position.set(e.x, e.y, e.z);
+      this.hingePivot.rotation.set(targetHx, 0, targetRz);
+      this._net.vel.set(0, 0, 0);
+    } else {
+      const snapDt = Math.max(0.016, Math.min(0.25, (now - this._net.lastSnapTime) * 0.001));
+      this._net.vel.set(
+        THREE.MathUtils.clamp((e.x - this._net.pos.x) / snapDt, -14, 14),
+        THREE.MathUtils.clamp((e.y - this._net.pos.y) / snapDt, -14, 14),
+        THREE.MathUtils.clamp((e.z - this._net.pos.z) / snapDt, -14, 14)
+      );
+    }
+
+    this._net.pos.set(e.x, e.y, e.z);
+    this._net.hx = targetHx;
+    this._net.rz = targetRz;
+    this._net.lastSnapTime = now;
+    this._net.initialized = true;
+
+    const mask = e.bm ?? e.bulbMask;
+    if (mask !== undefined) this.applyBulbMask(mask);
+    const hp = e.hp;
+    const maxHp = e.mhp ?? e.maxHp;
+    if (hp !== undefined) this.setHp(hp, maxHp);
+
+    if (isFalling) {
+      this.isAlive = false;
+      this.isFalling = true;
+      if (this.hpBarGroup) this.hpBarGroup.visible = false;
+      if (fallAngle !== undefined) {
+        this.fallAngle = fallAngle;
+        this.hingePivot.rotation.x = fallAngle;
+      }
+    }
+  }
+
+  updateGuest(dt) {
+    this.rockPhase += dt * (this.speed * 3.2);
+    if (this._net?.initialized) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const sinceSnap = Math.max(0, (now - this._net.lastSnapTime) * 0.001);
+      const lead = Math.min(sinceSnap, 0.09);
+      const velDamp = sinceSnap > 0.12 ? Math.max(0, 1.0 - (sinceSnap - 0.12) * 4.0) : 1.0;
+
+      const tx = this._net.pos.x + this._net.vel.x * lead * velDamp;
+      const ty = this._net.pos.y + this._net.vel.y * lead * velDamp;
+      const tz = this._net.pos.z + this._net.vel.z * lead * velDamp;
+
+      const alpha = 1.0 - Math.exp(-18.0 * dt);
+      this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, tx, alpha);
+      this.group.position.y = THREE.MathUtils.lerp(this.group.position.y, ty, alpha);
+      this.group.position.z = THREE.MathUtils.lerp(this.group.position.z, tz, alpha);
+
+      const rotAlpha = 1.0 - Math.exp(-20.0 * dt);
+      this.hingePivot.rotation.x = THREE.MathUtils.lerp(this.hingePivot.rotation.x, this._net.hx, rotAlpha);
+      this.hingePivot.rotation.z = THREE.MathUtils.lerp(this.hingePivot.rotation.z, this._net.rz, rotAlpha);
+    }
+
+    if (this.isAlive && !this.isFalling && this.bulbLight && this.hp > 0) {
+      const baseI = 0.9 + this.hp * 0.65;
+      this.bulbLight.intensity = baseI + Math.sin(this.rockPhase * 3.1) * 0.14;
+    }
   }
 
   update(dt) {

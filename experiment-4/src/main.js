@@ -36,11 +36,34 @@ import {
   BearMaulScare,
 } from './woodenBear.js';
 import { NetworkManager, PLAYER_CONFIGS } from './network.js';
+import { GameMenu } from './gameMenu.js';
+import {
+  sanitizePlayerName,
+  loadSavedPlayerName,
+  savePlayerName,
+  loadLeaderboard,
+  recordMatchScores,
+  mergeLeaderboard,
+} from './leaderboard.js';
 
 const statusEl = document.getElementById('status');
 const btnVR = document.getElementById('btn-vr');
 const btnAR = document.getElementById('btn-ar');
 const crosshairEl = document.getElementById('crosshair');
+
+const playerNameInput = document.getElementById('player-name-input');
+const hudLeaderboardEl = document.getElementById('hud-leaderboard');
+const btnOpenMenu = document.getElementById('btn-open-menu');
+const menuModal = document.getElementById('menu-modal');
+const btnMenuClose = document.getElementById('btn-menu-close');
+const menuNameInput = document.getElementById('menu-name-input');
+const btnMenuSaveName = document.getElementById('btn-menu-save-name');
+const btnMenuResume = document.getElementById('btn-menu-resume');
+const btnMenuPause = document.getElementById('btn-menu-pause');
+const btnMenuRestart = document.getElementById('btn-menu-restart');
+const menuBiomeBtns = Array.from(document.querySelectorAll('.menu-biome-btn'));
+const btnMenuAmbience = document.getElementById('btn-menu-ambience');
+const menuLeaderboardEl = document.getElementById('menu-leaderboard');
 
 const btnBiomeForest = document.getElementById('btn-biome-forest');
 const btnBiomeMountain = document.getElementById('btn-biome-mountain');
@@ -113,8 +136,48 @@ scene.add(warmFillFar);
 const network = new NetworkManager();
 let playerScores = { 1: 0, 2: 0, 3: 0 };
 let playerPops = { 1: 0, 2: 0, 3: 0 };
+let playerNames = {
+  1: loadSavedPlayerName('Player 1'),
+  2: 'Player 2',
+  3: 'Player 3',
+};
+let leaderboard = loadLeaderboard();
+let isPaused = false;
+let gameMenu = null;
+let prevMenuBtnPressed = false;
 let nextEntityId = 1;
 const guestEntities = new Map();
+const r2 = (v) => Math.round(v * 100) * 0.01;
+const r3 = (v) => Math.round(v * 1000) * 0.001;
+let syncSeq = 0;
+let lastGuestSyncSeq = 0;
+let lastStateSig = '';
+const recentlyKilledGuestIds = new Map();
+const recentlyEscaped = new Map();
+
+function broadcastStateIfNeeded(force = false) {
+  if (!network.isHost || !network.isMultiplayer) return;
+  const tSec = Math.ceil(roundTimer);
+  const apKey = network.activePlayers.join(',');
+  const nameKey = `${playerNames[1]}|${playerNames[2]}|${playerNames[3]}`;
+  const sig = `${gameState}|${currentBiome}|${tSec}|${isPaused ? 1 : 0}|${apKey}|${nameKey}|${playerScores[1] || 0},${playerScores[2] || 0},${playerScores[3] || 0}|${playerPops[1] || 0},${playerPops[2] || 0},${playerPops[3] || 0}`;
+  if (!force && sig === lastStateSig) return;
+  lastStateSig = sig;
+  network.broadcast({
+    type: 'state',
+    gameState,
+    biome: currentBiome,
+    roundTimer,
+    isPaused,
+    playerNames,
+    scores: playerScores,
+    pops: playerPops,
+    activePlayers: network.activePlayers,
+    roundHeader: scoreboard?.round,
+    statusText: scoreboard?.statusText,
+    statusColor: scoreboard?.statusColor,
+  });
+}
 
 function createRemoteAvatar(playerId) {
   const cfg = PLAYER_CONFIGS[playerId];
@@ -550,22 +613,27 @@ function broadcastSyncSnapshot() {
   if (!network.isHost || !network.isMultiplayer) return;
   const entitySnapshots = targets.map((a) => ({
     id: a.networkId,
-    kind: a.kind,
-    isBuck: a.isBuck,
-    isGolden: Boolean(a.isGolden),
-    assignedPlayerId: a.assignedPlayerId,
-    laneCenterX: a.laneCenterX,
-    mode: a.mode,
-    x: a.group.position.x,
-    y: a.group.position.y,
-    z: a.group.position.z,
+    k: a.kind,
+    b: a.isBuck ? 1 : 0,
+    g: a.isGolden ? 1 : 0,
+    ap: a.assignedPlayerId,
+    lx: a.laneCenterX !== undefined ? r2(a.laneCenterX) : undefined,
+    m: a.mode,
+    x: r3(a.group.position.x),
+    y: r3(a.group.position.y),
+    z: r3(a.group.position.z),
+    fx: a.flipGroup ? (a.flipGroup.scale.x < 0 ? -1 : 1) : a.dirX < 0 ? -1 : 1,
+    hx: a.hingePivot ? r3(a.hingePivot.rotation.x) : 0,
+    rz: a.hingePivot ? r3(a.hingePivot.rotation.z) : 0,
+    ry: a.hingePivot ? r3(a.hingePivot.rotation.y) : 0,
+    yo: a.hingePivot ? r2(a.hingePivot.position.y) : 0,
     hp: a.hp,
-    maxHp: a.maxHp,
-    bulbMask: a.getBulbMask ? a.getBulbMask() : undefined,
-    isFalling: Boolean(a.isFalling),
-    fallAngle: a.fallAngle || 0,
+    mhp: a.maxHp,
+    bm: a.getBulbMask ? a.getBulbMask() : undefined,
+    f: a.isFalling ? 1 : 0,
+    fa: a.fallAngle ? r3(a.fallAngle) : 0,
   }));
-  network.broadcast({ type: 'sync', entities: entitySnapshots });
+  network.broadcast({ type: 'sync', seq: ++syncSeq, entities: entitySnapshots }, { dropIfCongested: true });
 }
 
 function clearAllTargets() {
@@ -578,6 +646,7 @@ function clearAllTargets() {
   }
   targets.length = 0;
   guestEntities.clear();
+  recentlyEscaped.clear();
   activeBosses = [];
 }
 
@@ -635,8 +704,166 @@ function selectStartBiome(biome) {
 }
 
 // --- Match Progression ---
+function isDesktopMenuOpen() {
+  return Boolean(menuModal && menuModal.classList.contains('open'));
+}
+
+function openDesktopMenuModal() {
+  if (!menuModal) return;
+  menuModal.classList.add('open');
+  isTriggerHeld = false;
+  syncMenuAndHudState();
+}
+
+function closeDesktopMenuModal() {
+  if (!menuModal) return;
+  menuModal.classList.remove('open');
+}
+
+function renderLeaderboardLists() {
+  const fillList = (el, maxRows) => {
+    if (!el) return;
+    el.innerHTML = '';
+    const slice = Array.isArray(leaderboard) ? leaderboard.slice(0, maxRows) : [];
+    if (slice.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'lb-empty';
+      empty.textContent = 'No scores yet — finish a match to set the record!';
+      el.appendChild(empty);
+      return;
+    }
+    slice.forEach((entry, idx) => {
+      const row = document.createElement('div');
+      row.className = 'lb-row';
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = `#${idx + 1}`;
+      const name = document.createElement('span');
+      name.className = 'lb-name';
+      name.textContent = entry.name || 'Player';
+      const sc = document.createElement('span');
+      sc.className = 'lb-score';
+      sc.textContent = `${entry.score} pts`;
+      row.append(rank, name, sc);
+      el.appendChild(row);
+    });
+  };
+  fillList(hudLeaderboardEl, 5);
+  fillList(menuLeaderboardEl, 8);
+}
+
+function syncMenuAndHudState() {
+  if (gameMenu) {
+    gameMenu.setState({
+      isPaused,
+      isHost: network.isHost,
+      biome: currentBiome,
+      ambienceLabel: sound.getAmbienceLevelLabel(),
+      leaderboard,
+      playerNames,
+    });
+  }
+  if (btnMenuPause) {
+    btnMenuPause.textContent = isPaused ? 'Unpause Game' : 'Pause Game';
+    btnMenuPause.disabled = !network.isHost;
+  }
+  if (btnMenuRestart) {
+    btnMenuRestart.disabled = !network.isHost;
+  }
+  menuBiomeBtns.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.biome === currentBiome);
+    btn.disabled = !network.isHost;
+  });
+  if (btnMenuAmbience) {
+    btnMenuAmbience.textContent = `Ambience: ${sound.getAmbienceLevelLabel()}`;
+  }
+  const activePlayers = network.activePlayers || [1];
+  if (slotP1) {
+    const p1On = activePlayers.includes(1);
+    slotP1.className = `slot-badge p1 ${p1On ? '' : 'waiting'}`;
+    slotP1.innerHTML = `<span class="dot"></span> ${p1On ? sanitizePlayerName(playerNames[1], 'P1') : 'P1 Open'}`;
+  }
+  if (slotP2) {
+    const p2On = activePlayers.includes(2);
+    slotP2.className = `slot-badge p2 ${p2On ? '' : 'waiting'}`;
+    slotP2.innerHTML = `<span class="dot"></span> ${p2On ? sanitizePlayerName(playerNames[2], 'P2') : 'P2 Open'}`;
+  }
+  if (slotP3) {
+    const p3On = activePlayers.includes(3);
+    slotP3.className = `slot-badge p3 ${p3On ? '' : 'waiting'}`;
+    slotP3.innerHTML = `<span class="dot"></span> ${p3On ? sanitizePlayerName(playerNames[3], 'P3') : 'P3 Open'}`;
+  }
+  renderLeaderboardLists();
+}
+
+function updateLocalPlayerName(raw) {
+  const pid = network.playerId || 1;
+  const fallback = `Player ${pid}`;
+  const clean = savePlayerName(sanitizePlayerName(raw, fallback));
+  playerNames[pid] = clean;
+  if (playerNameInput && playerNameInput.value !== clean) playerNameInput.value = clean;
+  if (menuNameInput && menuNameInput.value !== clean) menuNameInput.value = clean;
+  if (network.isMultiplayer) {
+    if (!network.isHost) {
+      network.sendPlayerName(clean);
+    } else {
+      broadcastStateIfNeeded(true);
+    }
+  }
+  syncMenuAndHudState();
+}
+
+function togglePause() {
+  if (!network.isHost) return;
+  isPaused = !isPaused;
+  if (isPaused) isTriggerHeld = false;
+  broadcastStateIfNeeded(true);
+  syncMenuAndHudState();
+}
+
+function restartMatch() {
+  if (!network.isHost) return;
+  isPaused = false;
+  if (gameMenu) gameMenu.close();
+  closeDesktopMenuModal();
+  startMatch();
+  syncMenuAndHudState();
+}
+
+function executeMenuAction(action) {
+  if (action === 'resume') {
+    if (gameMenu) gameMenu.close();
+    closeDesktopMenuModal();
+  } else if (action === 'toggle_pause') {
+    togglePause();
+  } else if (action === 'restart') {
+    restartMatch();
+  } else if (action === 'cycle_biome') {
+    if (!network.isHost) return;
+    const order = ['temperate', 'mountain', 'jungle', 'underwater'];
+    const nextBiome = order[(order.indexOf(currentBiome) + 1) % order.length];
+    selectedStartBiome = nextBiome;
+    isPaused = false;
+    if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') {
+      selectStartBiome(nextBiome);
+    } else {
+      startMatch();
+    }
+    broadcastStateIfNeeded(true);
+    syncMenuAndHudState();
+  } else if (action === 'show_leaderboard') {
+    if (gameMenu) gameMenu.setView('leaderboard');
+  } else if (action === 'show_options') {
+    if (gameMenu) gameMenu.setView('options');
+  } else if (action === 'cycle_ambience') {
+    sound.cycleAmbienceLevel();
+    syncMenuAndHudState();
+  }
+}
+
 function startMatch() {
   if (!network.isHost) return;
+  isPaused = false;
   if (bearMaulScare) bearMaulScare.reset();
   if (scoreboard) scoreboard.hideFinalResults();
   playerScores = { 1: 0, 2: 0, 3: 0 };
@@ -1028,30 +1255,42 @@ function finishMatch() {
 
   sound.playRoundComplete();
 
+  const matchIds = network.isMultiplayer ? network.activePlayers : [1];
+  leaderboard = recordMatchScores(
+    matchIds.map((pid) => ({
+      name: playerNames[pid] || `Player ${pid}`,
+      score: playerScores[pid] || 0,
+      pops: playerPops[pid] || 0,
+      biome: currentBiome,
+    }))
+  );
+
   let winText;
   if (network.isMultiplayer) {
     const standings = network.activePlayers
-      .map((pid) => ({ pid, score: playerScores[pid] || 0 }))
+      .map((pid) => ({ pid, name: playerNames[pid] || `P${pid}`, score: playerScores[pid] || 0 }))
       .sort((a, b) => b.score - a.score || a.pid - b.pid);
     const topScore = standings[0]?.score ?? 0;
     const tied = standings.filter((p) => p.score === topScore);
     const allSummary = network.activePlayers
-      .map((pid) => `P${pid}: ${playerScores[pid] || 0}`)
+      .map((pid) => `${playerNames[pid] || `P${pid}`}: ${playerScores[pid] || 0}`)
       .join(' | ');
     winText =
       tied.length > 1
-        ? `TIE (${tied.map((p) => `P${p.pid}`).join('&')})! • ${allSummary}`
-        : `P${standings[0].pid} WINS! • ${allSummary}`;
+        ? `TIE (${tied.map((p) => p.name).join(' & ')})! • ${allSummary}`
+        : `${standings[0].name} WINS! • ${allSummary}`;
   } else {
     const s = playerScores[1] || 0;
     const hits = playerPops[1] || 0;
     const best = Math.max(scoreboard.highScore, s);
-    winText = `SCORE: ${s} (${hits} HITS) • BEST: ${best}`;
+    winText = `${playerNames[1] || 'Player 1'}: ${s} (${hits} HITS) • BEST: ${best}`;
   }
 
   scoreboard.setTargetVisible(true, 'PLAY AGAIN', 2.0);
   scoreboard.setData({
     round: 'MATCH COMPLETE',
+    playerNames,
+    isPaused: false,
     scores: playerScores,
     allPops: playerPops,
     score: playerScores[network.playerId] || 0,
@@ -1067,6 +1306,8 @@ function finishMatch() {
     pops: playerPops,
     localPlayerId: network.playerId,
     highScore: scoreboard.highScore,
+    playerNames,
+    leaderboard,
   });
 
   network.broadcast({
@@ -1074,6 +1315,9 @@ function finishMatch() {
     gameState,
     biome: currentBiome,
     roundTimer: 0,
+    isPaused: false,
+    playerNames,
+    leaderboard,
     scores: playerScores,
     pops: playerPops,
     activePlayers: network.activePlayers,
@@ -1082,6 +1326,7 @@ function finishMatch() {
     roundHeader: 'MATCH COMPLETE',
   });
 
+  syncMenuAndHudState();
   populateIdlePreview();
 }
 
@@ -1180,6 +1425,7 @@ function executeFx(fx) {
   }
 
   if (fx.fxType === 'target_hit') {
+    if (scoreboard) scoreboard.triggerPaddleFlip();
     particles.spawnWoodSplinters(point, dir, 18, 8, 0.9);
     particles.spawnSawdustPuff(point, 5);
     sound.playWoodShatter();
@@ -1194,6 +1440,10 @@ function executeFx(fx) {
   }
 
   if (fx.fxType === 'bulb_explode') {
+    if (!network.isHost && fx.targetId && fx.bulbMask !== undefined) {
+      const g = guestEntities.get(fx.targetId);
+      if (g && g.applyBulbMask) g.applyBulbMask(fx.bulbMask);
+    }
     particles.spawnGlassShatter(point, dir, 26);
     if (fx.text) particles.spawnScorePopup(point, fx.text, fx.textColor || '#38bdf8');
     sound.playBulbExplode();
@@ -1201,6 +1451,21 @@ function executeFx(fx) {
   }
 
   if (fx.fxType === 'kill') {
+    if (!network.isHost && fx.targetId) {
+      recentlyKilledGuestIds.set(fx.targetId, performance.now());
+      const g = guestEntities.get(fx.targetId);
+      if (g) {
+        if (g.isBoss) {
+          g.applyBulbMask(0);
+        } else {
+          g.shatterForGuest(point, dir, particles);
+          g.destroy(scene);
+          const idx = targets.indexOf(g);
+          if (idx !== -1) targets.splice(idx, 1);
+          guestEntities.delete(fx.targetId);
+        }
+      }
+    }
     const isBoss =
       fx.kind === 'bear' ||
       fx.kind === 'yeti' ||
@@ -1266,6 +1531,10 @@ function executeFx(fx) {
       sound.playBonusDing();
     }
   } else if (fx.fxType === 'wound') {
+    if (!network.isHost && fx.targetId && fx.pieceName) {
+      const g = guestEntities.get(fx.targetId);
+      if (g && g.detachPieceByName) g.detachPieceByName(fx.pieceName, point, dir, particles);
+    }
     const isUnderwaterCreature =
       fx.kind === 'shark' ||
       fx.kind === 'dolphin' ||
@@ -1346,6 +1615,9 @@ function resolveShotAuthoritatively(shot) {
         const fxPayload = {
           type: 'fx',
           playerId: shot.playerId,
+          targetId: shot.targetId,
+          pieceName: shot.pieceName || null,
+          bulbMask: animal.getBulbMask ? animal.getBulbMask() : undefined,
           fxType,
           point: [popData.position.x, popData.position.y, popData.position.z],
           direction: shot.direction,
@@ -1418,6 +1690,106 @@ function resolveShotAuthoritatively(shot) {
         return;
       }
     }
+
+    const esc = shot.playerId !== 1 ? recentlyEscaped.get(shot.targetId) : null;
+    if (esc && performance.now() - esc.ts <= 350) {
+      recentlyEscaped.delete(shot.targetId);
+      const hitPt = shot.hitPoint
+        ? new THREE.Vector3(...shot.hitPoint)
+        : new THREE.Vector3(esc.x, esc.y + 0.65, esc.z);
+      let points = 0;
+      let bonusText = '';
+      let textColor = cfg.colorCss;
+      let snd = 'buck_shatter';
+      let isKilled = false;
+
+      if (esc.isBonus) {
+        isKilled = true;
+        if (esc.isGolden) {
+          const isLongRange = esc.z <= -11.5;
+          const isFast = esc.speed >= 4.5;
+          points = isLongRange || isFast ? 600 : 500;
+          bonusText = `GOLDEN ${esc.kind.toUpperCase()}! +${points}`;
+          textColor = '#fde047';
+          snd = 'gold_win';
+        } else {
+          points = 50;
+          bonusText = `${esc.kind.toUpperCase()} SHATTER! +50`;
+          textColor = '#38bdf8';
+          snd = 'critter_shatter';
+        }
+      } else if (!esc.isBuck) {
+        isKilled = true;
+        points = -150;
+        bonusText =
+          esc.kind === 'dolphin'
+            ? 'DOLPHIN PENALTY! -150'
+            : esc.kind === 'ibex_female'
+              ? 'FEMALE IBEX PENALTY! -150'
+              : esc.kind === 'boar_female'
+                ? 'SOW PENALTY! -150'
+                : 'DOE PENALTY! -150';
+        textColor = '#ef4444';
+        snd = 'doe_shatter';
+      } else if (shot.part !== 'antlers' && shot.pieceName !== 'Piece_Antlers') {
+        const isHead = shot.part === 'head';
+        if (isHead || esc.hp <= 1) {
+          isKilled = true;
+          const isLongRange = esc.z <= -11.5;
+          const isFast = esc.speed >= 4.0;
+          if (esc.isGolden) {
+            points = isHead ? (isLongRange || isFast ? 600 : 500) : 400;
+            bonusText = `GOLDEN ${esc.kind.toUpperCase()}! +${points}`;
+            textColor = '#fde047';
+            snd = 'gold_win';
+          } else if (isHead) {
+            points = 150 + (isLongRange || isFast ? 50 : 0);
+            bonusText = `VITAL HEADSHOT! +${points}`;
+            textColor = '#4ade80';
+            snd = 'buck_shatter';
+          } else {
+            const noun =
+              esc.kind === 'shark'
+                ? 'SHARK'
+                : esc.kind === 'ibex_male'
+                  ? 'IBEX'
+                  : esc.kind === 'boar_male'
+                    ? 'BOAR'
+                    : 'BUCK';
+            points = 100;
+            bonusText = `${noun} SPLINTERED! +100`;
+            textColor = '#38bdf8';
+            snd = 'buck_shatter';
+          }
+        }
+      }
+
+      if (isKilled) {
+        playerScores[shot.playerId] = (playerScores[shot.playerId] || 0) + points;
+        playerPops[shot.playerId] = (playerPops[shot.playerId] || 0) + 1;
+        const fxPayload = {
+          type: 'fx',
+          playerId: shot.playerId,
+          targetId: shot.targetId,
+          pieceName: shot.pieceName || null,
+          fxType: 'kill',
+          point: [hitPt.x, hitPt.y, hitPt.z],
+          direction: shot.direction,
+          text: `${cfg.label}: ${bonusText}`,
+          textColor,
+          origin: shot.origin,
+          hitPoint: shot.hitPoint,
+          isBuck: esc.isBuck,
+          isBonus: esc.isBonus,
+          isGolden: Boolean(esc.isGolden),
+          sound: snd,
+          kind: esc.kind,
+        };
+        executeFx(fxPayload);
+        network.broadcast(fxPayload);
+        return;
+      }
+    }
   }
 
   if (shot.hitScenery) {
@@ -1447,7 +1819,33 @@ function handleShot() {
   if (!pistol) return;
 
   const sceneryMeshes = stage ? stage.getSceneryMeshes() : [];
-  const hit = pistol.fire(targets, scoreboard ? scoreboard.targetHitbox : null, sceneryMeshes);
+  const menuHitboxes = gameMenu ? gameMenu.getActiveHitboxes() : [];
+  const menuOpen = gameMenu ? gameMenu.isMenuOpen() : false;
+  const hit = pistol.fire(
+    targets,
+    scoreboard ? scoreboard.targetHitbox : null,
+    sceneryMeshes,
+    menuHitboxes,
+    menuOpen
+  );
+
+  if (hit && hit.type === 'menu_toggle') {
+    if (gameMenu) gameMenu.toggle(playerRig.position.x);
+    if (particles && hit.point) particles.spawnSawdustPuff(hit.point, 5);
+    sound.playWoodCrack();
+    syncMenuAndHudState();
+    return;
+  }
+
+  if (hit && hit.type === 'menu_btn') {
+    if (particles && hit.point) particles.spawnSawdustPuff(hit.point, 5);
+    sound.playWoodCrack();
+    executeMenuAction(hit.action);
+    return;
+  }
+
+  if (isPaused || menuOpen) return;
+
   const ray = pistol.getMuzzleRay();
   const origin = [ray.origin.x, ray.origin.y, ray.origin.z];
   const dir = [ray.direction.x, ray.direction.y, ray.direction.z];
@@ -1488,6 +1886,12 @@ network.onPose = (data) => {
   const avatar = remoteAvatars.get(data.playerId);
   if (avatar) avatar.updatePose(data);
 };
+network.onPlayerName = ({ playerId, name }) => {
+  const pid = playerId || 1;
+  playerNames[pid] = sanitizePlayerName(name, `Player ${pid}`);
+  syncMenuAndHudState();
+  broadcastStateIfNeeded(true);
+};
 network.onStateSnapshot = (snap) => {
   if (snap.type === 'state') {
     if (snap.biome && snap.biome !== currentBiome) {
@@ -1499,11 +1903,39 @@ network.onStateSnapshot = (snap) => {
       syncBonusModePresentation(gameState);
     }
     roundTimer = snap.roundTimer;
+    if (snap.isPaused !== undefined) {
+      isPaused = Boolean(snap.isPaused);
+      if (isPaused) isTriggerHeld = false;
+    }
+    if (snap.playerNames) {
+      [1, 2, 3].forEach((pid) => {
+        const remoteN = snap.playerNames[pid];
+        if (!remoteN) return;
+        if (pid === network.playerId && remoteN === `Player ${pid}`) return;
+        playerNames[pid] = sanitizePlayerName(remoteN, `Player ${pid}`);
+      });
+    }
+    if (Array.isArray(snap.leaderboard)) {
+      leaderboard = mergeLeaderboard(snap.leaderboard);
+    }
     if (snap.scores) playerScores = { ...playerScores, ...snap.scores };
     if (snap.pops) playerPops = { ...playerPops, ...snap.pops };
+    if (snap.activePlayers) {
+      network.activePlayers = [...snap.activePlayers];
+    }
     if (scoreboard) {
+      if (gameState === 'IDLE') scoreboard.setTargetVisible(true, 'START', 0.5);
+      else if (gameState === 'MATCH_COMPLETE') scoreboard.setTargetVisible(true, 'PLAY AGAIN', 1.0);
+      else if (gameState === 'BETWEEN_ROUNDS_1') scoreboard.setTargetVisible(true, 'MOUNTAINS', 0.5);
+      else if (gameState === 'BETWEEN_ROUNDS_2') scoreboard.setTargetVisible(true, 'JUNGLE', 0.5);
+      else if (gameState === 'BETWEEN_ROUNDS_3') scoreboard.setTargetVisible(true, 'REEF', 0.5);
+      else scoreboard.setTargetVisible(false);
+
       scoreboard.setData({
         round: snap.roundHeader,
+        activePlayers: snap.activePlayers || network.activePlayers,
+        playerNames,
+        isPaused,
         scores: playerScores,
         allPops: playerPops,
         score: playerScores[network.playerId] || 0,
@@ -1520,66 +1952,88 @@ network.onStateSnapshot = (snap) => {
           pops: playerPops,
           localPlayerId: network.playerId,
           highScore: scoreboard.highScore,
+          playerNames,
+          leaderboard,
         });
       } else {
         scoreboard.hideFinalResults();
       }
     }
+    syncMenuAndHudState();
     return;
   }
 
   if (snap.type === 'sync' && snap.entities) {
+    if (snap.seq && snap.seq < lastGuestSyncSeq) return;
+    if (snap.seq) lastGuestSyncSeq = snap.seq;
+
+    const now = performance.now();
+    for (const [kid, ts] of recentlyKilledGuestIds.entries()) {
+      if (now - ts > 600) recentlyKilledGuestIds.delete(kid);
+    }
+
     const activeIds = new Set();
     snap.entities.forEach((e) => {
+      if (recentlyKilledGuestIds.has(e.id)) return;
       activeIds.add(e.id);
       let a = guestEntities.get(e.id);
+      const isNew = !a;
       if (!a) {
-        if (e.kind === 'buck' || e.kind === 'doe') {
-          a = new WoodenDeer({ isBuck: e.isBuck, isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'ibex_male' || e.kind === 'ibex_female') {
-          a = new WoodenIbex({ isMale: e.isBuck, isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'boar_male' || e.kind === 'boar_female') {
-          a = new WoodenBoar({ isMale: e.isBuck, isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'bear') {
-          a = new WoodenBear({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
-        } else if (e.kind === 'yeti') {
-          a = new WoodenYeti({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
-        } else if (e.kind === 'gorilla') {
-          a = new WoodenGorilla({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
-        } else if (e.kind === 'kraken') {
-          a = new WoodenKraken({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId: e.assignedPlayerId, laneCenterX: e.laneCenterX });
-        } else if (e.kind === 'squirrel') {
-          a = new WoodenSquirrel({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'rabbit') {
-          a = new WoodenRabbit({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'marmot') {
-          a = new WoodenMarmot({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'hawk') {
-          a = new WoodenHawk({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'monkey') {
-          a = new WoodenMonkey({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'snake') {
-          a = new WoodenSnake({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'frog') {
-          a = new WoodenFrog({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'snow_hare') {
-          a = new WoodenSnowHare({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'butterfly') {
-          a = new WoodenButterfly({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'shark') {
-          a = new WoodenShark({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'dolphin') {
-          a = new WoodenDolphin({ mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'crab') {
-          a = new WoodenCrab({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'eel') {
-          a = new WoodenEel({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, 0, e.z) });
-        } else if (e.kind === 'barracuda') {
-          a = new WoodenBarracuda({ isGolden: e.isGolden, mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'jellyfish') {
-          a = new WoodenJellyfish({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
-        } else if (e.kind === 'anglerfish') {
-          a = new WoodenAnglerfish({ mode: e.mode, position: new THREE.Vector3(e.x, e.y, e.z) });
+        const kind = e.k ?? e.kind;
+        const isBuck = e.b !== undefined ? Boolean(e.b) : Boolean(e.isBuck);
+        const isGolden = e.g !== undefined ? Boolean(e.g) : Boolean(e.isGolden);
+        const assignedPlayerId = e.ap ?? e.assignedPlayerId;
+        const laneCenterX = e.lx ?? e.laneCenterX;
+        const mode = e.m ?? e.mode;
+        const dirX = e.fx !== undefined ? (e.fx < 0 ? -1 : 1) : 1;
+        const yOffset = e.yo ?? 0;
+
+        if (kind === 'buck' || kind === 'doe') {
+          a = new WoodenDeer({ isBuck, isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'ibex_male' || kind === 'ibex_female') {
+          a = new WoodenIbex({ isMale: isBuck, isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'boar_male' || kind === 'boar_female') {
+          a = new WoodenBoar({ isMale: isBuck, isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'bear') {
+          a = new WoodenBear({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId, laneCenterX });
+        } else if (kind === 'yeti') {
+          a = new WoodenYeti({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId, laneCenterX });
+        } else if (kind === 'gorilla') {
+          a = new WoodenGorilla({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId, laneCenterX });
+        } else if (kind === 'kraken') {
+          a = new WoodenKraken({ position: new THREE.Vector3(e.x, 0, e.z), playerCount: network.activePlayers.length, assignedPlayerId, laneCenterX });
+        } else if (kind === 'squirrel') {
+          a = new WoodenSquirrel({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'rabbit') {
+          a = new WoodenRabbit({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'marmot') {
+          a = new WoodenMarmot({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'hawk') {
+          a = new WoodenHawk({ isGolden, mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'monkey') {
+          a = new WoodenMonkey({ isGolden, mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'snake') {
+          a = new WoodenSnake({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'frog') {
+          a = new WoodenFrog({ mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'snow_hare') {
+          a = new WoodenSnowHare({ mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'butterfly') {
+          a = new WoodenButterfly({ mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'shark') {
+          a = new WoodenShark({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'dolphin') {
+          a = new WoodenDolphin({ mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'crab') {
+          a = new WoodenCrab({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'eel') {
+          a = new WoodenEel({ isGolden, mode, position: new THREE.Vector3(e.x, 0, e.z), dirX, yOffset });
+        } else if (kind === 'barracuda') {
+          a = new WoodenBarracuda({ isGolden, mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'jellyfish') {
+          a = new WoodenJellyfish({ mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
+        } else if (kind === 'anglerfish') {
+          a = new WoodenAnglerfish({ mode, position: new THREE.Vector3(e.x, e.y, e.z), dirX, yOffset });
         }
         if (a) {
           a.networkId = e.id;
@@ -1588,18 +2042,8 @@ network.onStateSnapshot = (snap) => {
           guestEntities.set(e.id, a);
         }
       }
-      if (a) {
-        a.group.position.set(e.x, e.y, e.z);
-        if (e.bulbMask !== undefined && a.applyBulbMask) a.applyBulbMask(e.bulbMask);
-        if (e.hp !== undefined && a.setHp) a.setHp(e.hp, e.maxHp);
-        if (e.isFalling && a.isBoss) {
-          a.isAlive = false;
-          a.isFalling = true;
-          if (a.hpBarGroup) a.hpBarGroup.visible = false;
-          if (e.fallAngle !== undefined && a.hingePivot) {
-            a.hingePivot.rotation.x = e.fallAngle;
-          }
-        }
+      if (a && a.applyNetworkSnapshot) {
+        a.applyNetworkSnapshot(e, isNew);
       }
     });
 
@@ -1616,20 +2060,19 @@ network.onStateSnapshot = (snap) => {
 
 network.onPlayersChanged = (activePlayers, localId) => {
   updatePlayerRigLane(localId);
-  slotP1.className = `slot-badge p1 ${activePlayers.includes(1) ? '' : 'waiting'}`;
-  slotP1.innerHTML = `<span class="dot"></span> P1 ${activePlayers.includes(1) ? 'Ready' : 'Open'}`;
-  slotP2.className = `slot-badge p2 ${activePlayers.includes(2) ? '' : 'waiting'}`;
-  slotP2.innerHTML = `<span class="dot"></span> P2 ${activePlayers.includes(2) ? 'Ready' : 'Open'}`;
-  slotP3.className = `slot-badge p3 ${activePlayers.includes(3) ? '' : 'waiting'}`;
-  slotP3.innerHTML = `<span class="dot"></span> P3 ${activePlayers.includes(3) ? 'Ready' : 'Open'}`;
 
   if (scoreboard) {
     scoreboard.setData({
       isMultiplayer: network.isMultiplayer,
       localPlayerId: localId,
       activePlayers,
+      playerNames,
       roomCode: network.roomCode,
     });
+  }
+  syncMenuAndHudState();
+  if (network.isHost && network.isMultiplayer) {
+    broadcastStateIfNeeded(true);
   }
 };
 network.onStatusChange = (msg) => {
@@ -1669,6 +2112,10 @@ btnSolo.addEventListener('click', () => {
   joinContainer.style.display = 'none';
   roomBanner.style.display = 'none';
   network.initSolo();
+  clearAllTargets();
+  lastGuestSyncSeq = 0;
+  recentlyKilledGuestIds.clear();
+  populateIdlePreview();
 });
 
 btnHost.addEventListener('click', async () => {
@@ -1704,10 +2151,20 @@ async function submitJoinRoom() {
   }
   try {
     const assigned = await network.joinRoom(code);
+    clearAllTargets();
+    lastGuestSyncSeq = 0;
+    recentlyKilledGuestIds.clear();
+    const typedName = playerNameInput ? playerNameInput.value : '';
+    const cleanName = savePlayerName(sanitizePlayerName(typedName || loadSavedPlayerName(`Player ${assigned}`), `Player ${assigned}`));
+    playerNames[assigned] = cleanName;
+    if (playerNameInput) playerNameInput.value = cleanName;
+    if (menuNameInput) menuNameInput.value = cleanName;
+    network.sendPlayerName(cleanName);
     roomBanner.style.display = 'flex';
     roomCodeVal.textContent = code;
-    roomRole.textContent = `Player ${assigned}`;
+    roomRole.textContent = `Player ${assigned} (${cleanName})`;
     joinContainer.style.display = 'none';
+    syncMenuAndHudState();
   } catch (err) {
     alert(`Failed to join: ${err.message}`);
   }
@@ -1740,10 +2197,72 @@ window.addEventListener('mousemove', (e) => {
 
 window.addEventListener('pointerdown', (e) => {
   if (renderer.xr.isPresenting) return;
-  if (e.button === 0 && !e.target.closest('#hud')) {
+  if (
+    e.button === 0 &&
+    !e.target.closest('#hud') &&
+    !e.target.closest('#btn-open-menu') &&
+    !e.target.closest('#menu-modal') &&
+    !isDesktopMenuOpen()
+  ) {
     isTriggerHeld = true;
     autoFireTimer = UZI_FIRE_INTERVAL;
     handleShot();
+  }
+});
+
+if (playerNameInput) {
+  playerNameInput.addEventListener('input', (e) => updateLocalPlayerName(e.target.value));
+}
+if (btnOpenMenu) {
+  btnOpenMenu.addEventListener('click', () => {
+    if (isDesktopMenuOpen()) closeDesktopMenuModal();
+    else openDesktopMenuModal();
+  });
+}
+if (btnMenuClose) {
+  btnMenuClose.addEventListener('click', () => executeMenuAction('resume'));
+}
+if (btnMenuResume) {
+  btnMenuResume.addEventListener('click', () => executeMenuAction('resume'));
+}
+if (btnMenuPause) {
+  btnMenuPause.addEventListener('click', () => executeMenuAction('toggle_pause'));
+}
+if (btnMenuRestart) {
+  btnMenuRestart.addEventListener('click', () => executeMenuAction('restart'));
+}
+if (btnMenuSaveName && menuNameInput) {
+  btnMenuSaveName.addEventListener('click', () => updateLocalPlayerName(menuNameInput.value));
+  menuNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') updateLocalPlayerName(menuNameInput.value);
+  });
+}
+if (btnMenuAmbience) {
+  btnMenuAmbience.addEventListener('click', () => executeMenuAction('cycle_ambience'));
+}
+menuBiomeBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!network.isHost) return;
+    const b = btn.dataset.biome;
+    if (!b) return;
+    selectedStartBiome = b;
+    isPaused = false;
+    if (gameState === 'IDLE' || gameState === 'MATCH_COMPLETE') selectStartBiome(b);
+    else startMatch();
+    broadcastStateIfNeeded(true);
+    syncMenuAndHudState();
+  });
+});
+
+window.addEventListener('keydown', (e) => {
+  if (renderer.xr.isPresenting) return;
+  const activeTag = document.activeElement?.tagName;
+  if (e.key === 'Escape') {
+    if (isDesktopMenuOpen()) closeDesktopMenuModal();
+    else openDesktopMenuModal();
+  } else if ((e.key === 'm' || e.key === 'M') && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+    if (isDesktopMenuOpen()) closeDesktopMenuModal();
+    else openDesktopMenuModal();
   }
 });
 
@@ -1912,7 +2431,24 @@ function animate(currentTime) {
   lastFrameTime = now;
   elapsedTime += dt;
 
-  if (network.isHost) {
+  if (activeSession && activeSession.inputSources && gameMenu) {
+    let menuBtnDown = false;
+    for (const src of activeSession.inputSources) {
+      if (src.gamepad && src.gamepad.buttons && src.gamepad.buttons[5]?.pressed) {
+        menuBtnDown = true;
+        break;
+      }
+    }
+    if (menuBtnDown && !prevMenuBtnPressed) {
+      gameMenu.toggle(playerRig.position.x);
+      syncMenuAndHudState();
+    }
+    prevMenuBtnPressed = menuBtnDown;
+  }
+
+  const effectiveDt = isPaused ? 0 : dt;
+
+  if (!isPaused && network.isHost) {
     if (
       gameState === 'ROUND_1' ||
       gameState === 'ROUND_2' ||
@@ -1923,7 +2459,7 @@ function animate(currentTime) {
       gameState === 'BONUS_3' ||
       gameState === 'BONUS_4'
     ) {
-      roundTimer -= dt;
+      roundTimer -= effectiveDt;
       const sec = Math.ceil(roundTimer);
       if (sec <= 5 && sec > 0 && sec !== lastTickSecond) {
         lastTickSecond = sec;
@@ -2004,7 +2540,7 @@ function animate(currentTime) {
     }
   }
 
-  if (isTriggerHeld && pistol && pistol.weaponMode === 'uzi') {
+  if (!isPaused && !(gameMenu && gameMenu.isMenuOpen()) && isTriggerHeld && pistol && pistol.weaponMode === 'uzi') {
     autoFireTimer -= dt;
     if (autoFireTimer <= 0) {
       autoFireTimer = UZI_FIRE_INTERVAL;
@@ -2012,33 +2548,56 @@ function animate(currentTime) {
     }
   }
 
-  if (bonusWeather) {
-    bonusWeather.update(dt);
+  if (!isPaused && bonusWeather) {
+    bonusWeather.update(effectiveDt);
   }
 
-  for (let i = targets.length - 1; i >= 0; i--) {
-    const t = targets[i];
-    if (network.isHost || !guestEntities.has(t.networkId)) {
-      t.update(dt);
+  if (!isPaused) {
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const t = targets[i];
+      if (network.isHost || !guestEntities.has(t.networkId)) {
+        t.update(effectiveDt);
+      } else if (t.updateGuest) {
+        t.updateGuest(effectiveDt);
+      }
+      const shouldRemove = t.isBoss ? t.readyToRemove : !t.isAlive;
+      if (shouldRemove) {
+        if (network.isHost && t.escaped && !t.isBoss) {
+          recentlyEscaped.set(t.networkId, {
+            ts: now,
+            kind: t.kind,
+            isBuck: Boolean(t.isBuck),
+            isBonus: Boolean(t.isBonus),
+            isGolden: Boolean(t.isGolden),
+            hp: t.hp,
+            speed: t.speed || 2.5,
+            x: t.group.position.x,
+            y: t.group.position.y,
+            z: t.group.position.z,
+          });
+        }
+        t.destroy(scene);
+        targets.splice(i, 1);
+      }
     }
-    const shouldRemove = t.isBoss ? t.readyToRemove : !t.isAlive;
-    if (shouldRemove) {
-      t.destroy(scene);
-      targets.splice(i, 1);
+    if (network.isHost && recentlyEscaped.size > 0) {
+      for (const [eid, rec] of recentlyEscaped.entries()) {
+        if (now - rec.ts > 400) recentlyEscaped.delete(eid);
+      }
     }
-  }
 
-  if (
-    network.isHost &&
-    (gameState === 'BOSS_1' ||
-      gameState === 'BOSS_2' ||
-      gameState === 'BOSS_3' ||
-      gameState === 'BOSS_4')
-  ) {
-    for (let i = activeBosses.length - 1; i >= 0; i--) {
-      const b = activeBosses[i];
-      if (b && b.isAlive && !b.isFalling && b.hasReachedCounter) {
-        triggerBossBreach(b);
+    if (
+      network.isHost &&
+      (gameState === 'BOSS_1' ||
+        gameState === 'BOSS_2' ||
+        gameState === 'BOSS_3' ||
+        gameState === 'BOSS_4')
+    ) {
+      for (let i = activeBosses.length - 1; i >= 0; i--) {
+        const b = activeBosses[i];
+        if (b && b.isAlive && !b.isFalling && b.hasReachedCounter) {
+          triggerBossBreach(b);
+        }
       }
     }
   }
@@ -2047,20 +2606,38 @@ function animate(currentTime) {
     bearMaulScare.update(dt, camera);
   }
 
-  const sceneryMeshes = stage ? stage.getSceneryMeshes() : [];
-  if (pistol) pistol.update(dt, targets, scoreboard ? scoreboard.targetHitbox : null, sceneryMeshes);
+  if (gameMenu) gameMenu.update(dt);
+  const shellMeshes = stage ? stage.getShellMeshes() : [];
+  const menuHitboxes = gameMenu ? gameMenu.getActiveHitboxes() : [];
+  const menuOpen = gameMenu ? gameMenu.isMenuOpen() : false;
+  if (pistol) {
+    pistol.update(dt, targets, scoreboard ? scoreboard.targetHitbox : null, shellMeshes, menuHitboxes, menuOpen);
+  }
   if (particles) particles.update(dt);
   if (scoreboard) {
     scoreboard.setData({
       scores: playerScores,
       allPops: playerPops,
+      playerNames,
+      isPaused,
       score: playerScores[network.playerId] || 0,
       pops: playerPops[network.playerId] || 0,
       timeLeft: roundTimer,
     });
     scoreboard.update(dt);
   }
-  if (counter) counter.update(elapsedTime);
+  if (counter) {
+    counter.setScoreData({
+      isMultiplayer: network.isMultiplayer,
+      activePlayers: network.activePlayers,
+      playerNames,
+      playerScores,
+      playerPops,
+      localPlayerId: network.playerId,
+      isPaused,
+    });
+    counter.update(elapsedTime);
+  }
   if (stage) stage.update(elapsedTime);
 
   remoteAvatars.forEach((avatar) => avatar.tick());
@@ -2070,18 +2647,11 @@ function animate(currentTime) {
     if (network.isHost && syncTimer >= 0.05) {
       syncTimer = 0;
       broadcastSyncSnapshot();
-      network.broadcast({
-        type: 'state',
-        gameState,
-        biome: currentBiome,
-        roundTimer,
-        scores: playerScores,
-        pops: playerPops,
-      });
+      broadcastStateIfNeeded();
     }
 
     poseTimer += dt;
-    if (poseTimer >= 0.033) {
+    if (poseTimer >= 0.066) {
       poseTimer = 0;
       camera.getWorldPosition(_tmpCamPos);
       camera.getWorldQuaternion(_tmpCamQuat);
@@ -2089,13 +2659,13 @@ function animate(currentTime) {
         pistol.group.getWorldPosition(_tmpPistolPos);
         pistol.group.getWorldQuaternion(_tmpPistolQuat);
       }
-      network.broadcast({
+      network.sendPose({
         type: 'pose',
         playerId: network.playerId,
-        cameraPos: [_tmpCamPos.x, _tmpCamPos.y, _tmpCamPos.z],
-        cameraRot: [_tmpCamQuat.x, _tmpCamQuat.y, _tmpCamQuat.z, _tmpCamQuat.w],
-        pistolPos: [_tmpPistolPos.x, _tmpPistolPos.y, _tmpPistolPos.z],
-        pistolRot: [_tmpPistolQuat.x, _tmpPistolQuat.y, _tmpPistolQuat.z, _tmpPistolQuat.w],
+        cameraPos: [r3(_tmpCamPos.x), r3(_tmpCamPos.y), r3(_tmpCamPos.z)],
+        cameraRot: [r3(_tmpCamQuat.x), r3(_tmpCamQuat.y), r3(_tmpCamQuat.z), r3(_tmpCamQuat.w)],
+        pistolPos: [r3(_tmpPistolPos.x), r3(_tmpPistolPos.y), r3(_tmpPistolPos.z)],
+        pistolRot: [r3(_tmpPistolQuat.x), r3(_tmpPistolQuat.y), r3(_tmpPistolQuat.z), r3(_tmpPistolQuat.w)],
       });
     }
   }
@@ -2121,6 +2691,7 @@ async function boot() {
   bonusWeather = new BonusWeatherSystem(scene, { hemiLight, keyLight, warmFillNear, warmFillFar });
   counter = new WoodenCounter(scene);
   scoreboard = new Scoreboard(scene);
+  gameMenu = new GameMenu(scene);
   pistol = new VintagePistol(scene, camera);
   particles = new WoodParticleManager(scene);
   bearMaulScare = new BearMaulScare(scene);
@@ -2129,9 +2700,13 @@ async function boot() {
   setupXRControllers();
   checkXRSupport();
 
+  if (playerNameInput) playerNameInput.value = playerNames[1];
+  if (menuNameInput) menuNameInput.value = playerNames[1];
+
   sound.init();
   applyBiomePresentation(selectedStartBiome);
   populateIdlePreview();
+  syncMenuAndHudState();
 
   lastFrameTime = performance.now();
   renderer.setAnimationLoop(animate);

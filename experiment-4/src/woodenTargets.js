@@ -685,6 +685,133 @@ class WoodenCutoutTarget {
     };
   }
 
+  getCoarseHitRadius() {
+    return this.isBonus ? 1.15 : 2.15;
+  }
+
+  applyNetworkSnapshot(e, isInitial = false) {
+    if (!this._net) {
+      this._net = {
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        hx: 0,
+        rz: 0,
+        ry: 0,
+        flipX: this.flipGroup.scale.x,
+        yOffset: this.hingePivot.position.y,
+        lastSnapTime: 0,
+        initialized: false,
+      };
+    }
+
+    const flipX = e.fx !== undefined ? (e.fx < 0 ? -1 : 1) : this.flipGroup.scale.x;
+    const hx = e.hx ?? 0;
+    const rz = e.rz ?? 0;
+    const ry = e.ry ?? 0;
+    const yOffset = e.yo !== undefined ? e.yo : this.hingePivot.position.y;
+
+    this.dirX = flipX;
+    this.flipGroup.scale.x = flipX;
+    this.hingePivot.position.y = yOffset;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dx = e.x - this.group.position.x;
+    const dy = e.y - this.group.position.y;
+    const dz = e.z - this.group.position.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
+
+    if (isInitial || !this._net.initialized || distSq > 9.0) {
+      this.group.position.set(e.x, e.y, e.z);
+      this.hingePivot.rotation.set(hx, ry, rz);
+      this._net.vel.set(0, 0, 0);
+    } else {
+      const snapDt = Math.max(0.016, Math.min(0.25, (now - this._net.lastSnapTime) * 0.001));
+      this._net.vel.set(
+        THREE.MathUtils.clamp((e.x - this._net.pos.x) / snapDt, -14, 14),
+        THREE.MathUtils.clamp((e.y - this._net.pos.y) / snapDt, -14, 14),
+        THREE.MathUtils.clamp((e.z - this._net.pos.z) / snapDt, -14, 14)
+      );
+    }
+
+    this._net.pos.set(e.x, e.y, e.z);
+    this._net.hx = hx;
+    this._net.rz = rz;
+    this._net.ry = ry;
+    this._net.flipX = flipX;
+    this._net.yOffset = yOffset;
+    this._net.lastSnapTime = now;
+    this._net.initialized = true;
+  }
+
+  updateGuest(dt) {
+    if (!this.isAlive) return;
+    this.stateTimer += dt;
+
+    if (this._net?.initialized) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const sinceSnap = Math.max(0, (now - this._net.lastSnapTime) * 0.001);
+      const lead = Math.min(sinceSnap, 0.09);
+      const velDamp = sinceSnap > 0.12 ? Math.max(0, 1.0 - (sinceSnap - 0.12) * 4.0) : 1.0;
+
+      const tx = this._net.pos.x + this._net.vel.x * lead * velDamp;
+      const ty = this._net.pos.y + this._net.vel.y * lead * velDamp;
+      const tz = this._net.pos.z + this._net.vel.z * lead * velDamp;
+
+      const alpha = 1.0 - Math.exp(-18.0 * dt);
+      this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, tx, alpha);
+      this.group.position.y = THREE.MathUtils.lerp(this.group.position.y, ty, alpha);
+      this.group.position.z = THREE.MathUtils.lerp(this.group.position.z, tz, alpha);
+
+      const rotAlpha = 1.0 - Math.exp(-20.0 * dt);
+      this.hingePivot.rotation.x = THREE.MathUtils.lerp(this.hingePivot.rotation.x, this._net.hx, rotAlpha);
+      this.hingePivot.rotation.y = THREE.MathUtils.lerp(this.hingePivot.rotation.y, this._net.ry, rotAlpha);
+      this.hingePivot.rotation.z = THREE.MathUtils.lerp(this.hingePivot.rotation.z, this._net.rz, rotAlpha);
+    }
+
+    if (this.isGolden && this.goldLight) {
+      const pulse = Math.sin(this.stateTimer * 7.5);
+      this.goldLight.intensity = 1.2 + pulse * 0.4;
+      for (let i = 0; i < this.goldenMats.length; i++) {
+        this.goldenMats[i].emissiveIntensity = 0.45 + pulse * 0.15;
+      }
+    }
+
+    if (this.mode === 'flutter') {
+      const flap = Math.sin(this.stateTimer * (this.flapFreq || 20.0)) * 0.68;
+      if (this.wingL) this.wingL.rotation.y = flap;
+      if (this.wingR) this.wingR.rotation.y = -flap;
+    } else if (this.mode === 'jelly_dance') {
+      const t = this.stateTimer + (this.jellyPhase || 0);
+      this.flipGroup.scale.y = 1.0 + Math.sin(t * 3.8) * 0.08;
+    } else if (this.mode === 'angler_swim' && this.anglerLurePivot) {
+      const t = this.stateTimer + (this.anglerPhase || 0);
+      this.anglerLurePivot.rotation.z = Math.sin(t * 5.8) * 0.24;
+    }
+  }
+
+  detachPieceByName(pieceName, hitPoint = null, bulletDir = null, particles = null) {
+    if (!pieceName) return;
+    const entry = this.pieces.find((p) => p.intact && p.name === pieceName);
+    if (!entry) return;
+    const worldHit = hitPoint
+      ? hitPoint.clone()
+      : this.group.position.clone().add(new THREE.Vector3(0, 0.65, 0));
+    const dir = bulletDir ? bulletDir.clone().normalize() : new THREE.Vector3(0, 0, -1);
+    this._detachSinglePiece(entry, worldHit, dir, particles, 1.15);
+    this._rebuildActiveHitboxes();
+  }
+
+  shatterForGuest(hitPoint = null, bulletDir = null, particles = null) {
+    if (!this.isAlive) return;
+    this.hp = 0;
+    this.isAlive = false;
+    const worldHit = hitPoint
+      ? hitPoint.clone()
+      : this.group.position.clone().add(new THREE.Vector3(0, 0.65, 0));
+    const dir = bulletDir ? bulletDir.clone().normalize() : new THREE.Vector3(0, 0, -1);
+    this._shatterAllRemaining(worldHit, dir, particles, 1.2);
+  }
+
   update(dt) {
     if (!this.isAlive) return;
     this.stateTimer += dt;

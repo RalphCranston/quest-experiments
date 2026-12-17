@@ -39,9 +39,210 @@ export class WoodenCounter {
     });
 
     this._buildLowCounter();
+    this._buildBarScoreDisplays();
     this._buildTimberFrame();
     this._buildWoodenSign();
     this._buildSideProps();
+  }
+
+  _buildBarScoreDisplays() {
+    this.scoreState = {
+      isMultiplayer: false,
+      activePlayers: [1],
+      playerNames: { 1: 'Player 1', 2: 'Player 2', 3: 'Player 3' },
+      playerScores: { 1: 0, 2: 0, 3: 0 },
+      playerPops: { 1: 0, 2: 0, 3: 0 },
+      localPlayerId: 1,
+      isPaused: false,
+    };
+    this._scoreSig = '';
+
+    if (typeof document !== 'undefined') {
+      this.barScoreCanvas = document.createElement('canvas');
+      this.barScoreCanvas.width = 1024;
+      this.barScoreCanvas.height = 224;
+      this.barScoreCtx = this.barScoreCanvas.getContext('2d');
+      this.barScoreTex = new THREE.CanvasTexture(this.barScoreCanvas);
+      this.barScoreTex.minFilter = THREE.LinearFilter;
+      this.barScoreTex.magFilter = THREE.LinearFilter;
+    } else {
+      this.barScoreCanvas = null;
+      this.barScoreCtx = null;
+      this.barScoreTex = new THREE.Texture();
+    }
+
+    const faceMat = new THREE.MeshBasicMaterial({ map: this.barScoreTex });
+    this.stationPlaques = {};
+    const stations = [
+      { id: 1, x: 0.0 },
+      { id: 2, x: -1.35 },
+      { id: 3, x: 1.35 },
+    ];
+
+    stations.forEach((st) => {
+      const plaque = new THREE.Group();
+      plaque.position.set(st.x, 0.835, 0.045);
+      plaque.rotation.x = -0.75;
+      plaque.visible = st.id === 1;
+
+      const backing = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.24, 0.024), this.oakDark);
+      const trimTop = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.016, 0.03), this.brassMat);
+      trimTop.position.y = 0.12;
+      const trimBtm = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.016, 0.03), this.brassMat);
+      trimBtm.position.y = -0.12;
+
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 0.21), faceMat);
+      face.position.z = 0.014;
+
+      plaque.add(backing, trimTop, trimBtm, face);
+      this.group.add(plaque);
+      this.stationPlaques[st.id] = plaque;
+    });
+
+    this._renderBarScore();
+  }
+
+  setScoreData({
+    isMultiplayer = false,
+    activePlayers = [1],
+    playerNames = {},
+    playerScores = {},
+    playerPops = {},
+    localPlayerId = 1,
+    isPaused = false,
+  } = {}) {
+    const cleanPlayers =
+      Array.isArray(activePlayers) && activePlayers.length > 0 ? [...activePlayers] : [1];
+    const sig = [
+      isMultiplayer ? 1 : 0,
+      cleanPlayers.join(','),
+      localPlayerId,
+      isPaused ? 1 : 0,
+      ...[1, 2, 3].map(
+        (pid) =>
+          `${playerNames[pid] || `Player ${pid}`}:${playerScores[pid] || 0}:${playerPops[pid] || 0}`
+      ),
+    ].join('|');
+
+    if (sig === this._scoreSig) return;
+    this._scoreSig = sig;
+
+    this.scoreState = {
+      isMultiplayer: Boolean(isMultiplayer),
+      activePlayers: cleanPlayers,
+      playerNames: {
+        1: playerNames[1] || 'Player 1',
+        2: playerNames[2] || 'Player 2',
+        3: playerNames[3] || 'Player 3',
+      },
+      playerScores: {
+        1: playerScores[1] || 0,
+        2: playerScores[2] || 0,
+        3: playerScores[3] || 0,
+      },
+      playerPops: {
+        1: playerPops[1] || 0,
+        2: playerPops[2] || 0,
+        3: playerPops[3] || 0,
+      },
+      localPlayerId: localPlayerId || 1,
+      isPaused: Boolean(isPaused),
+    };
+
+    [1, 2, 3].forEach((pid) => {
+      const plaque = this.stationPlaques?.[pid];
+      if (!plaque) return;
+      plaque.visible = this.scoreState.isMultiplayer
+        ? this.scoreState.activePlayers.includes(pid)
+        : pid === 1;
+    });
+
+    this._renderBarScore();
+  }
+
+  _renderBarScore() {
+    const ctx = this.barScoreCtx;
+    if (!ctx) return;
+
+    const w = 1024;
+    const h = 224;
+    ctx.fillStyle = '#111613';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#c59234';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+
+    const { isMultiplayer, activePlayers, playerNames, playerScores, playerPops, localPlayerId, isPaused } =
+      this.scoreState;
+
+    const visibleIds = isMultiplayer ? activePlayers : [1];
+    const palette = {
+      1: { color: '#fbbf24', border: '#d97706' },
+      2: { color: '#38bdf8', border: '#0284c7' },
+      3: { color: '#f472b6', border: '#db2777' },
+    };
+
+    let maxScore = -Infinity;
+    visibleIds.forEach((pid) => {
+      const s = playerScores[pid] || 0;
+      if (s > maxScore) maxScore = s;
+    });
+
+    const padX = 18;
+    const gap = 14;
+    const cardW = (w - padX * 2 - gap * (visibleIds.length - 1)) / visibleIds.length;
+    const cardY = 16;
+    const cardH = h - 32;
+
+    visibleIds.forEach((pid, idx) => {
+      const x = padX + idx * (cardW + gap);
+      const st = palette[pid] || palette[1];
+      const sc = playerScores[pid] || 0;
+      const pops = playerPops[pid] || 0;
+      const rawName = (playerNames[pid] || `Player ${pid}`).slice(0, 14);
+      const nameLabel = isMultiplayer && pid === localPlayerId ? `${rawName} (YOU)` : rawName;
+      const isLeader = isMultiplayer && sc === maxScore && sc > 0;
+
+      ctx.fillStyle = '#1c221e';
+      ctx.fillRect(x, cardY, cardW, cardH);
+
+      ctx.strokeStyle = isLeader ? '#fde047' : st.border;
+      ctx.lineWidth = isLeader ? 5 : 3;
+      ctx.strokeRect(x, cardY, cardW, cardH);
+
+      ctx.font = `800 ${visibleIds.length === 1 ? 30 : visibleIds.length === 2 ? 25 : 21}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.fillStyle = st.color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(nameLabel.toUpperCase(), x + cardW * 0.5, cardY + 34);
+
+      const scStr = sc < 0 ? `-${Math.abs(sc)}` : `${sc}`;
+      ctx.font = `900 ${visibleIds.length === 1 ? 82 : 68}px Georgia, serif`;
+      ctx.fillStyle = sc < 0 ? '#ef4444' : '#fef3c7';
+      ctx.fillText(scStr, x + cardW * 0.5, cardY + 106);
+
+      ctx.font = '700 20px -apple-system, sans-serif';
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillText(`${pops} HITS`, x + cardW * 0.5, cardY + 162);
+    });
+
+    if (isPaused) {
+      ctx.fillStyle = 'rgba(180, 83, 9, 0.92)';
+      ctx.fillRect(w * 0.5 - 120, 4, 240, 34);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.5 - 120, 4, 240, 34);
+      ctx.font = '900 20px -apple-system, sans-serif';
+      ctx.fillStyle = '#fef3c7';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('GAME PAUSED', w * 0.5, 21);
+    }
+
+    if (this.barScoreTex) {
+      this.barScoreTex.needsUpdate = true;
+    }
   }
 
   _buildLowCounter() {
